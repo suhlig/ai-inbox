@@ -29,6 +29,7 @@ Every AI-created event must follow these rules.
 - **Title:** `[AI][<Kategorie>] <Aktion> – <Quelle>`, for example `[AI][Finanzen] Consorsbank: AGB zustimmen`.
 - **Date:** all-day on the **action-by** date, not the effective date. Set `end` to the next day because HA treats the end date as exclusive. Use a timed event only when the source gives a real time.
 - **Description:** source document/link, source date, deadline, exact action, and “Erstellt durch KI am … – bitte prüfen.”
+- **Marker line:** every managed event description includes `Quelle-ID: <source_key>` as the stable identity for projection adoption and reconciliation (ADR-0005).
 - **GTD clarification fields:** optional `outcome`, `next_action`, and `waiting_on` live in the sync-point store (ADR-0003). When a human confirms them, put the outcome and next physical action in the description and the action in the title; AI proposals remain marked “Erstellt durch KI – bitte prüfen” until triage (ADR-0001).
 - **No attendees, no invitations, no recurring rules** unless explicitly confirmed by the owner.
 - **Dedupe:** compute a stable `source_key`, then search `calendar.ai_inbox` and the sync-point store (via `check`/`list`, ADR-0004) before creating. Update the existing event instead of creating a duplicate.
@@ -40,6 +41,7 @@ Example description for the Consorsbank item:
 
 ```
 Quelle: Consorsbank, Schreiben 15.10.2026 (PDF-ID 638)
+Quelle-ID: consorsbank:doc:638
 Quelle-Datum: 15.10.2026
 Frist: 16.12.2026 (AGB-/PLV-Änderung)
 Aktion: Online-Banking → Benachrichtigungen → "Zu den AGB" → zustimmen → freigeben
@@ -63,6 +65,8 @@ Decision semantics:
 - `deferred` — nothing to do now; with `recheck_after` it is a tickler and resurfaces on that date; without `recheck_after` it is someday/maybe and appears in the weekly review, not as a dated calendar event.
 - `waiting` — waiting for another person or entity (optional `waiting_on`); keep exactly one follow-up event if there is a date, with `recheck_after` as the follow-up date; undated waiting items are listed by the sync point (ADR-0003).
 - `done` — completed during triage, including the GTD two-minute rule; actions completed after promotion are tracked in the human calendar, not here.
+
+The sync point removes the AI Inbox event only after a `dismissed` or `done` decision is safely stored. For `promoted`, the owner moves the event and the sync point never touches human calendars.
 
 Weekly behaviour:
 
@@ -134,7 +138,7 @@ During review:
 4. Record the decision in the sync-point store (`promoted`, `dismissed`, `deferred`, `waiting`, or `done`) with the reason, optional `outcome`/`next_action`/`waiting_on`, and `recheck_after`.
 5. Move keepers to Familie, Privat, or Arbeit yourself in Calendar; the agent records `promoted` and treats it as terminal for the inbox. For undated next actions, use the owner's own list or Reminders; the inbox does not become a general task list.
 6. Review waiting-for items (including `waiting_on` and follow-up dates), tickler-due items, and someday/maybe (`deferred` with no `recheck_after`).
-7. Reconcile orphaned or duplicate projections and hide the AI Inbox again if the owner prefers a pristine trusted view.
+7. Run the report-only `reconcile` and resolve any orphaned or duplicate projections; hide the AI Inbox again if the owner prefers a pristine trusted view.
 
 Moving or deleting an inbox event removes it from HA's view. The sync-point store, not the calendar, is what prevents recreation. If an event is moved or deleted without a decision record, the AI may recreate it next week. The optional read-only access in the next section helps dedupe against promoted events, but it does not replace the store.
 

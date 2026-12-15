@@ -1,6 +1,6 @@
 # ADR-0002: Implementation language and runtime
 
-- **Status:** Accepted (2026-12-15: Rust; macOS-only first version; CLI with JSON first; MCP adapter later)
+- **Status:** Accepted (2026-12-15: Rust; macOS-only first version; CLI with JSON first; MCP adapter later; bundled SQLite via `rusqlite`)
 - **Date:** 2026-12-14
 - **Deciders:** Steffen (owner)
 - **Related:** [ADR-0001](0001-purpose-scope-and-characteristics.md), [ADR-0003](0003-persistence-and-data-model.md), [ADR-0004](0004-integration-surface-and-discovery.md)
@@ -13,7 +13,7 @@ The owner is not fond of Python. The existing Python scripts in `finanzanalyse` 
 
 The owner has also decided (2026-12-14) that the code lives in this dedicated `ai-inbox` repository, separate from `finanzanalyse`, with the live database in a separate data location and the CLI or MCP server as the canonical access path. That does not change the language criteria, but it reinforces the preference for a small, self-contained implementation with reproducible builds.
 
-Owner decisions (2026-12-15): Rust; macOS-only target for the first version; CLI with JSON first; MCP adapter later.
+Owner decisions (2026-12-15): Rust; macOS-only target for the first version; CLI with JSON first; MCP adapter later; bundled SQLite via `rusqlite`.
 
 ## Decision drivers
 
@@ -71,7 +71,6 @@ Regardless of language, keep the domain logic in a small core package with adapt
 
 ## Remaining questions
 
-Resolved 2026-12-15: Rust; macOS only for the first version; CLI with JSON first; MCP adapter later.
+Resolved 2026-12-15: Rust; macOS only for the first version; CLI with JSON first; MCP adapter later; bundled SQLite via `rusqlite`.
 
 - Do we expect to talk to iCloud/CalDAV directly, or strictly through Home Assistant? That affects the value of Rust's CalDAV/WebDAV libraries.
-- Should the Rust implementation use bundled-SQLite `rusqlite` for simplicity and predictable builds, or `sqlx`?

@@ -1,6 +1,6 @@
 # ADR-0004: Integration surface and agent discovery
 
-- **Status:** Accepted (2026-12-15; owner decisions: global skill, CLI with JSON as the first interface, MCP adapter later, sync point only on the Mac, other workspaces call the CLI, only humans triage while AI may suggest, name `ai-inbox`, ADRs move to the `ai-inbox` repository; GTD-inspired review view and clarification fields included)
+- **Status:** Accepted (2026-12-15; owner decisions: global skill, CLI with JSON as the first interface, MCP adapter later, first-class read-only `review` command, sync point only on the Mac, other workspaces call the CLI, only humans triage while AI may suggest, name `ai-inbox`, ADRs move to the `ai-inbox` repository; GTD-inspired review view and clarification fields included)
 - **Date:** 2026-12-14
 - **Deciders:** Steffen (owner)
 - **Related:** [ADR-0001](0001-purpose-scope-and-characteristics.md), [ADR-0002](0002-implementation-language-and-runtime.md), [ADR-0003](0003-persistence-and-data-model.md)
@@ -62,7 +62,7 @@ The exact command or tool names are open; the semantics should be stable:
 - **`check` / `inbox_check`:** given a `source_key`, return whether the item is known and what the caller should do (`create`, `exists`, `skip`, `wait`, `recheck`). Read-only.
 - **`add` / `inbox_add`:** create an item if unknown, or handle a reached recheck, and project an all-day event into `calendar.ai_inbox` when a due date is supplied. Accepts minimal capture data (source key, source, source date, title, optional category, due date, and proposed clarification fields). Idempotent by `source_key`. Returns the item, decision, and event reference. Supports `dry_run`.
 - **`list` / `inbox_list`:** query items and decisions by state, due or recheck window, category, source, or `waiting_on`, including undated waiting items and someday/maybe. Read-only.
-- **`review` / `inbox_review`:** read-only weekly review view that returns the queues: untriaged (`created`), due and overdue, waiting-for (including due/overdue rechecks), tickler due, someday/maybe (`deferred` with no recheck), and orphaned projections, with aging counts.
+- **`review` / `inbox_review`:** first-class read-only weekly review command that returns the queues: untriaged (`created`), due and overdue, waiting-for (including due/overdue rechecks), tickler due, someday/maybe (`deferred` with no recheck), and orphaned projections, with aging counts.
 - **`decide` / `inbox_decide`:** append a decision (`promoted`, `dismissed`, `deferred`, `waiting`, `done`) with reason, actor, optional `recheck_after`, and optional clarification fields (`outcome`, `next_action`, `waiting_on`) for the item. Does not move events into human calendars.
 - **`reconcile` / `inbox_reconcile`:** compare projected events in the AI Inbox with stored state; detect missing, duplicate, or orphaned events and report or repair according to policy. Needed because database and calendar writes are not one transaction.
 - **`validate` / `doctor`:** check schema version, database integrity, configuration, and connectivity; support dry-run checks.
@@ -98,10 +98,9 @@ Creating an item in SQLite and creating an event in the calendar is a two-system
 
 ## Remaining questions
 
-Resolved 2026-12-15: global skill; CLI with JSON first; MCP adapter later; sync point only on the Mac; other workspaces call the CLI; only humans triage while AI may suggest; the owner moves promoted events into human calendars and the agent records `promoted`; the name is `ai-inbox` and the ADRs move to the `ai-inbox` repository.
+Resolved 2026-12-15: global skill; CLI with JSON first; MCP adapter later; first-class read-only `review` command; sync point only on the Mac; other workspaces call the CLI; only humans triage while AI may suggest; the owner moves promoted events into human calendars and the agent records `promoted`; the name is `ai-inbox` and the ADRs move to the `ai-inbox` repository.
 
 - Should undated next actions stay in the store until scheduled, or later project into Apple Reminders through a narrow bridge?
-- Should the review view be a first-class read-only command, or a set of `list` filters? The recommendation is a first-class `review` view.
 
 ## Consequences
 

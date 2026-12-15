@@ -1,6 +1,6 @@
 # ADR-0003: Persistence and data model
 
-- **Status:** Accepted (2026-12-15; owner decisions: SQLite WAL store, one item per `source_key` forever, decisions strictly append-only, no text snapshot export, no additional encryption at rest beyond FileVault and Time Machine, GTD clarification fields and tickler/someday semantics included; exact database path and configuration remain follow-up implementation questions)
+- **Status:** Accepted (2026-12-15; owner decisions: SQLite WAL store, one item per `source_key` forever, decisions strictly append-only, no text snapshot export, no additional encryption at rest beyond FileVault and Time Machine, GTD clarification fields and tickler/someday semantics included, database/config paths and separate `0600` Home Assistant token file recorded below, projection schema from ADR-0005 included)
 - **Date:** 2026-12-14
 - **Deciders:** Steffen (owner)
 - **Related:** [ADR-0001](0001-purpose-scope-and-characteristics.md), [ADR-0002](0002-implementation-language-and-runtime.md), [ADR-0004](0004-integration-surface-and-discovery.md)
@@ -44,7 +44,7 @@ Use **SQLite in WAL mode** as the operational store. Track schema migrations in 
 
 The code, schema, migrations, tests, and these ADRs live in the dedicated **`ai-inbox` repository**. `finanzanalyse` remains the home of the finance data and the superseded interim YAML ledger.
 
-The live SQLite database lives in a **separate application data location**, not in either Git repository. A macOS default such as `~/Library/Application Support/ai-inbox/inbox.sqlite` with an overridable path is appropriate; the exact path and configuration mechanism remain open. The database is an implementation detail and is **not a public interface**: workspaces and other programs must access the inbox only through the CLI or MCP server, never by opening the SQLite file directly. This is what makes migrations, invariants, and the single-writer rule enforceable.
+The live SQLite database lives at `~/Library/Application Support/ai-inbox/inbox.sqlite` (overridable by `AI_INBOX_DB`), not in either Git repository. The database is an implementation detail and is **not a public interface**: workspaces and other programs must access the inbox only through the CLI or MCP server, never by opening the SQLite file directly. This is what makes migrations, invariants, and the single-writer rule enforceable.
 
 ### Sketch schema (names and fields are open for discussion)
 
@@ -81,6 +81,20 @@ CREATE TABLE decisions (
     calendar_id    TEXT                    -- e.g. calendar.ai_inbox, nullable
 );
 
+CREATE TABLE projections (
+    item_id          INTEGER PRIMARY KEY REFERENCES items(id),
+    desired_state    TEXT NOT NULL CHECK (desired_state IN ('present','absent')),
+    projected_state  TEXT NOT NULL CHECK (projected_state IN ('pending','present','absent')),
+    calendar_id      TEXT NOT NULL,          -- e.g. calendar.ai_inbox
+    event_uid        TEXT,                   -- last known UID in the AI Inbox calendar
+    projected_start  TEXT,                   -- YYYY-MM-DD of the applied event
+    projected_hash   TEXT,                   -- hash of summary, description, start, end
+    last_attempt_at  TEXT,                   -- UTC ISO 8601
+    last_error       TEXT,
+    lease_until      TEXT,                   -- UTC ISO 8601, short claim for the projection pass
+    updated_at       TEXT NOT NULL           -- UTC ISO 8601
+);
+
 CREATE INDEX decisions_item_decided ON decisions(item_id, decided_at);
 CREATE INDEX decisions_recheck ON decisions(recheck_after);
 ```
@@ -91,7 +105,7 @@ The current state is the latest decision for an item. A view or a transactional 
 
 **Undated waiting items are first-class.** They are represented as items with `due_date IS NULL` and a `waiting` (or later) decision. They are surfaced by the sync point's `list` or query operation through the CLI or MCP server, and they get a calendar projection only if a relevant date is supplied. A separate Apple Reminders bridge can be considered later; it is not required for first-class storage.
 
-The schema sketch above does not yet include projection/outbox state or calendar reconciliation fields. ADR-0004 requires safe handling of the two-system write between SQLite and the calendar; the schema will be extended in a follow-up revision once that design is settled.
+The `projections` table comes from ADR-0005 and records the desired and observed state of the two-system write between SQLite and the calendar; the append-only `decisions` table remains the audit trail.
 
 ### Data location decision
 
@@ -99,6 +113,12 @@ The schema sketch above does not yet include projection/outbox state or calendar
 - **B. Live DB inside `finanzanalyse`, ignored by Git:** considered but rejected. The repository would still be a fragile home for the live operational data, with risk from `git clean`, worktrees, and accidental deletion.
 - **C. Live DB in a dedicated application data directory, code in `finanzanalyse`:** considered; the data location is good, but the owner has chosen a dedicated code repository.
 - **D. Code in a dedicated `ai-inbox` repository, live DB in a separate application data directory, access only through CLI or MCP:** **chosen by the owner (2026-12-14).** The code repository is the source of truth for code, schema, migrations, tests, documentation, and ADRs; the live database is the operational source of truth for item and decision state; neither is a public interface to other workspaces beyond the CLI or MCP server.
+
+### Configuration and secrets
+
+- **Config:** `~/Library/Application Support/ai-inbox/config.toml`, file mode `0600`, overridable by `AI_INBOX_CONFIG`. It holds the Home Assistant base URL, calendar entity ID, and optionally the database path.
+- **Home Assistant token:** a separate token file at `~/Library/Application Support/ai-inbox/ha-token`, file mode `0600`, overridable by `AI_INBOX_HA_TOKEN_FILE`. The secret is not stored in the config file, README, operations docs, or `AGENTS.md`.
+- **Doctor:** prints the effective database path, config path, Home Assistant connectivity, and calendar entity without showing secrets; it also warns if the config or token file permissions are too open.
 
 ## State transitions (to be formalized)
 
@@ -119,7 +139,6 @@ The schema sketch above does not yet include projection/outbox state or calendar
 
 ## Remaining questions
 
-Resolved 2026-12-15: one item per `source_key` forever; decisions strictly append-only with current state derived from the latest decision; no text snapshot export; no additional encryption at rest beyond FileVault and Time Machine. The code repository is the dedicated `ai-inbox` repository; these ADRs move there then.
+Resolved 2026-12-15: one item per `source_key` forever; decisions strictly append-only with current state derived from the latest decision; no text snapshot export; no additional encryption at rest beyond FileVault and Time Machine; database path `~/Library/Application Support/ai-inbox/inbox.sqlite` with `AI_INBOX_DB` override; config path `~/Library/Application Support/ai-inbox/config.toml` with `AI_INBOX_CONFIG` override; separate `0600` Home Assistant token file; doctor output defined above; projection state in `projections` per ADR-0005; these ADRs live in the `ai-inbox` repository.
 
-- What exact default path and configuration mechanism should the live database use? A macOS application-support path with an environment-variable or config-file override is the current assumption.
 - Should clarification fields live only on the mutable item, or also be snapshotted on each decision for stricter audit? The sketch keeps them on the item and records the human confirmation in the decision.
