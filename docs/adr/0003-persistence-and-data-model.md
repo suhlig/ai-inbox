@@ -1,6 +1,6 @@
 # ADR-0003: Persistence and data model
 
-- **Status:** Accepted (2026-12-15; owner decisions: SQLite WAL store, one item per `source_key` forever, decisions strictly append-only, no text snapshot export, no additional encryption at rest beyond FileVault and Time Machine, GTD clarification fields and tickler/someday semantics included, database/config paths and separate `0600` Home Assistant token file recorded below, projection schema from ADR-0005 included)
+- **Status:** Accepted (2026-12-15; owner decisions: SQLite WAL store, one item per `source_key` forever, decisions strictly append-only, no text snapshot export, no additional encryption at rest beyond FileVault and Time Machine, GTD clarification fields and tickler/someday semantics included, database/config paths and separate `0600` CalDAV password file recorded below, optional `0600` Home Assistant token file, projection schema from ADR-0005 included)
 - **Date:** 2026-12-14
 - **Deciders:** Steffen (owner)
 - **Related:** [ADR-0001](0001-purpose-scope-and-characteristics.md), [ADR-0002](0002-implementation-language-and-runtime.md), [ADR-0004](0004-integration-surface-and-discovery.md)
@@ -116,9 +116,10 @@ The `projections` table comes from ADR-0005 and records the desired and observed
 
 ### Configuration and secrets
 
-- **Config:** `~/Library/Application Support/ai-inbox/config.toml`, file mode `0600`, overridable by `AI_INBOX_CONFIG`. It holds the Home Assistant base URL, calendar entity ID, and optionally the database path.
-- **Home Assistant token:** a separate token file at `~/Library/Application Support/ai-inbox/ha-token`, file mode `0600`, overridable by `AI_INBOX_HA_TOKEN_FILE`. The secret is not stored in the config file, README, operations docs, or `AGENTS.md`.
-- **Doctor:** prints the effective database path, config path, Home Assistant connectivity, and calendar entity without showing secrets; it also warns if the config or token file permissions are too open.
+- **Config:** `~/Library/Application Support/ai-inbox/config.toml`, file mode `0600`, overridable by `AI_INBOX_CONFIG`. It holds the CalDAV URL, CalDAV username, AI Inbox calendar name, and optionally the database path; optional Home Assistant base URL and calendar entity ID enable the read-only HA connectivity check in `doctor`.
+- **CalDAV password:** the iCloud app-specific password lives in a separate file at `~/Library/Application Support/ai-inbox/caldav-password`, file mode `0600`, overridable by `AI_INBOX_CALDAV_PASSWORD_FILE`. The secret is not stored in the config file, README, operations docs, or `AGENTS.md`.
+- **Home Assistant token (optional):** a separate token file at `~/Library/Application Support/ai-inbox/ha-token`, file mode `0600`, overridable by `AI_INBOX_HA_TOKEN_FILE`, is used only when the optional HA connectivity check is configured. The secret is not stored in the config file, README, operations docs, or `AGENTS.md`.
+- **Doctor:** prints the effective database path, config path, CalDAV login and calendar discovery, optional Home Assistant connectivity and calendar entity, and local backup summary without showing secrets; it warns if the config, password, or token file permissions are too open.
 
 ## State transitions (to be formalized)
 
@@ -139,6 +140,6 @@ The `projections` table comes from ADR-0005 and records the desired and observed
 
 ## Remaining questions
 
-Resolved 2026-12-15: one item per `source_key` forever; decisions strictly append-only with current state derived from the latest decision; no text snapshot export; no additional encryption at rest beyond FileVault and Time Machine; database path `~/Library/Application Support/ai-inbox/inbox.sqlite` with `AI_INBOX_DB` override; config path `~/Library/Application Support/ai-inbox/config.toml` with `AI_INBOX_CONFIG` override; separate `0600` Home Assistant token file; doctor output defined above; projection state in `projections` per ADR-0005; these ADRs live in the `ai-inbox` repository.
+Resolved 2026-12-15: one item per `source_key` forever; decisions strictly append-only with current state derived from the latest decision; no text snapshot export; no additional encryption at rest beyond FileVault and Time Machine; database path `~/Library/Application Support/ai-inbox/inbox.sqlite` with `AI_INBOX_DB` override; config path `~/Library/Application Support/ai-inbox/config.toml` with `AI_INBOX_CONFIG` override; separate `0600` Home Assistant token file; doctor output defined above; projection state in `projections` per ADR-0005; these ADRs live in the `ai-inbox` repository. Resolved 2026-12-16: the direct iCloud CalDAV adapter reads the app-specific password from a separate `0600` `caldav-password` file (`AI_INBOX_CALDAV_PASSWORD_FILE`); the Home Assistant token file is optional (ADR-0007).
 
 - Should clarification fields live only on the mutable item, or also be snapshotted on each decision for stricter audit? The sketch keeps them on the item and records the human confirmation in the decision.

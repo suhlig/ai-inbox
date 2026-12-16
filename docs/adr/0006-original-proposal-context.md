@@ -1,9 +1,9 @@
 # ADR-0006: Original proposal context and superseded choices
 
-- **Status:** Accepted as historical record (2026-12-15) — current behavior is in the [README](../../README.md), [operations documentation](../operations.md), and ADR-0001 through ADR-0004; superseded choices are marked below
+- **Status:** Accepted as historical record (2026-12-15) — current behavior is in the [README](../../README.md), [operations documentation](../operations.md), ADR-0001 through ADR-0005, and ADR-0007; superseded choices are marked below
 - **Date:** 2026-12-15
 - **Deciders:** Steffen (owner)
-- **Related:** [ADR-0001](0001-purpose-scope-and-characteristics.md), [ADR-0002](0002-implementation-language-and-runtime.md), [ADR-0003](0003-persistence-and-data-model.md), [ADR-0004](0004-integration-surface-and-discovery.md), [README](../../README.md), [Operations](../operations.md)
+- **Related:** [ADR-0001](0001-purpose-scope-and-characteristics.md), [ADR-0002](0002-implementation-language-and-runtime.md), [ADR-0003](0003-persistence-and-data-model.md), [ADR-0004](0004-integration-surface-and-discovery.md), [ADR-0005](0005-projection-and-outbox.md), [ADR-0007](0007-calendar-adapter-and-home-assistant-role.md), [README](../../README.md), [Operations](../operations.md)
 - **Origin:** the original `ai-inbox-proposal.md` from 2026-12-13, now replaced by the README and this historical record
 
 ## Context

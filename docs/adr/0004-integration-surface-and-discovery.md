@@ -20,9 +20,9 @@ Owner decisions (2026-12-15): global skill; CLI with JSON first; MCP adapter lat
 ## Components and responsibilities
 
 - **Global skill (`ai-inbox`):** tells agents in any workspace that the shared inbox exists, when to use it, the exact commands or tools, source-key and privacy rules, the event contract, decision semantics, and failure behaviour. It states that the system is a narrow GTD-inspired inbox for AI-discovered items, not a general task or project tracker. It contains no credentials and no state.
-- **Sync point (program):** the only writer to the item/decision store and to the AI Inbox calendar. It validates input, enforces idempotency and state rules, manages SQLite transactions, talks to Home Assistant or CalDAV, and emits structured results and errors.
+- **Sync point (program):** the only writer to the item/decision store and to the AI Inbox calendar. It validates input, enforces idempotency and state rules, manages SQLite transactions, talks directly to iCloud CalDAV (Home Assistant is optional and read-only; ADR-0007), and emits structured results and errors.
 - **Shared store:** the SQLite database from ADR-0003, living in a separate application data location. It is an implementation detail, not a public interface.
-- **AI Inbox calendar:** iCloud calendar exposed to Home Assistant as `calendar.ai_inbox` (CalDAV), or another adapter agreed later.
+- **AI Inbox calendar:** unshared iCloud calendar written by the sync point through its direct CalDAV adapter (ADR-0007); Home Assistant's CalDAV integration is optional and only for read visibility or digests.
 - **Human triage:** the human reviews items, promotes keepers into human calendars, and records decisions. The sync point must never write to shared family calendars or external feeds.
 - **Code repository:** a dedicated `ai-inbox` repository holds the program, schema, migrations, tests, documentation, and ADRs. Other workspaces consume the installed sync point and the global skill; they do not open the repository.
 
@@ -75,21 +75,21 @@ Creating an item in SQLite and creating an event in the calendar is a two-system
 
 - Use an explicit projection status or outbox: for example, the item and decision exist with `projection_state = pending`, then the event is created, then the event UID is stored and the item is marked projected. Alternatively, use a deterministic pre-check and reconcile step that finds an existing matching event before creating.
 - On retry after a crash, never create a second event for the same source key; search and reconcile first.
-- If Home Assistant or iCloud is unavailable, `add` should either queue a pending projection or fail clearly without creating a half-item. The chosen policy must be documented and tested.
+- If iCloud CalDAV is unavailable, `add` should either queue a pending projection or fail clearly without creating a half-item. The chosen policy must be documented and tested.
 - `reconcile` must be safe to run repeatedly.
 
 ## Discovery and installation
 
 - Develop and release the sync point from the dedicated `ai-inbox` repository. Keep the CLI and MCP server as the canonical installed interfaces; the database path and credentials are configuration of the sync point, not of consumer workspaces.
 - Install the sync point once on the owner's Mac and make it callable from every workspace. Keep a stable absolute path or PATH entry and a version command.
-- Install the global skill in `~/.agents/skills/ai-inbox/SKILL.md`, or the equivalent shared skill location. It should state the current status (not live until iCloud and Home Assistant setup is complete), the command or tool names, and point to the ADRs and contract in the `ai-inbox` repository.
+- Install the global skill via `npx skills add https://github.com/suhlig/ai-inbox --skill ai-inbox -g` (source in `skills/ai-inbox/SKILL.md`, installed to `~/.agents/skills/ai-inbox/SKILL.md` or the equivalent shared skill location). It should state the current status (not live until the iCloud AI Inbox calendar and CalDAV credentials are configured), the command or tool names, and point to the ADRs and contract in the `ai-inbox` repository.
 - Do not copy the full contract into every workspace; one global skill plus the sync point's own help and doctor commands is enough. If a harness does not load global skills, add a one-line pointer in that workspace's `AGENTS.md` to the skill, not a second copy.
-- Configuration for Home Assistant URL and token, database path, and calendar entity lives in one restricted config (Keychain, 0600 file, or environment), owned by the sync point; workspaces never see the secrets.
+- Configuration for the iCloud CalDAV URL, username, and calendar name, the separate app-specific password file, the database path, and the optional Home Assistant URL, entity ID, and token lives in one restricted config (Keychain, 0600 file, or environment), owned by the sync point; workspaces never see the secrets.
 - For remote or containerized workspaces: deferred. The first version runs the sync point only on the Mac and other workspaces call the CLI. Do not copy the database or credentials into each workspace.
 
 ## Security and privacy
 
-- Only the sync point talks to Home Assistant or iCloud and to the SQLite database; workspaces call the sync point.
+- Only the sync point talks to iCloud CalDAV (and, if configured, Home Assistant) and to the SQLite database; workspaces call the sync point.
 - The sync point refuses to write to any calendar except the configured AI Inbox, and only the user-owned AI Inbox; never shared family calendars or external feeds.
 - The global skill contains no secrets and no personal data.
 - Logs and errors include source keys and IDs, not document bodies or account numbers; tokens are never printed.

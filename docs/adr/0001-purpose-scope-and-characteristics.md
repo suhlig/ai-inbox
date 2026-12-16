@@ -33,7 +33,7 @@ We need a durable, shared, multi-workspace-capable system for AI-discovered remi
 - Idempotent, source-keyed item creation and decision memory.
 - Human authority over the trusted calendar; no AI writes to shared family calendars or external feeds.
 - Durable state with audit history, concurrency safety, and backup/restore.
-- Low operational burden on the owner's Mac and Home Assistant installation.
+- Low operational burden on the owner's Mac (and optional Home Assistant installation).
 - Discoverable by any agent (for example through a global skill) and enforceable by one program.
 - Testable domain logic independent of iCloud and Home Assistant.
 - Minimal privacy leakage; no credentials in workspaces, prompts, logs, or the repository.
@@ -131,5 +131,5 @@ Owner decisions recorded 2026-12-15: the inbox is private to the owner; calendar
 - A single sync point adds a component to operate, but removes credentials and write logic from every workspace.
 - The skill plus program split is necessary: the skill makes the convention discoverable; the program enforces invariants.
 - The ADRs are accepted (2026-12-15); implementation may begin in this repository. The existing YAML ledger is superseded by ADR-0003, and the earlier Python prototype was removed.
-- Further ADRs will be needed for the calendar adapter, state-machine details, reminder/Reminders integration, backup/restore drills, and encryption.
+- The calendar adapter is recorded in ADR-0007; further ADRs may follow for state-machine details, reminder/Reminders integration, backup/restore drills, and encryption.
 - GTD is a vocabulary and workflow influence, not an architecture or feature mandate; the non-goals and narrow scope remain in force.

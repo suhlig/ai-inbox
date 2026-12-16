@@ -1,0 +1,4 @@
+interface:
+  display_name: "AI Inbox"
+  short_description: "Capture and triage AI-discovered reminders in the shared AI Inbox"
+  default_prompt: "Use $ai-inbox to check, add, review, or record a decision for an AI-discovered reminder."

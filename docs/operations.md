@@ -27,15 +27,15 @@ Notes:
 Every AI-created event must follow these rules.
 
 - **Title:** `[AI][<Kategorie>] <Aktion> – <Quelle>`, for example `[AI][Finanzen] Consorsbank: AGB zustimmen`.
-- **Date:** all-day on the **action-by** date, not the effective date. Set `end` to the next day because HA treats the end date as exclusive. Use a timed event only when the source gives a real time.
+- **Date:** all-day on the **action-by** date, not the effective date. Set `end` to the next day because iCalendar treats the end date as exclusive. Use a timed event only when the source gives a real time.
 - **Description:** source document/link, source date, deadline, exact action, and “Erstellt durch KI am … – bitte prüfen.”
 - **Marker line:** every managed event description includes `Quelle-ID: <source_key>` as the stable identity for projection adoption and reconciliation (ADR-0005).
 - **GTD clarification fields:** optional `outcome`, `next_action`, and `waiting_on` live in the sync-point store (ADR-0003). When a human confirms them, put the outcome and next physical action in the description and the action in the title; AI proposals remain marked “Erstellt durch KI – bitte prüfen” until triage (ADR-0001).
 - **No attendees, no invitations, no recurring rules** unless explicitly confirmed by the owner.
-- **Dedupe:** compute a stable `source_key`, then search `calendar.ai_inbox` and the sync-point store (via `check`/`list`, ADR-0004) before creating. Update the existing event instead of creating a duplicate.
+- **Dedupe:** compute a stable `source_key`, then call the sync point's `check` (and rely on `add`'s idempotency, ADR-0004/ADR-0005) before creating. The sync point updates its one managed event instead of creating a duplicate.
 - **Privacy:** do not put IBANs, account numbers, or amounts in titles. They appear on lock screens and widgets. Reference the source document instead.
 - **Waiting items:** create an event only if there is a date to check, for example `[AI][Warten] Überweisung 330 EUR – nachfassen`. Undated waiting items are first-class in the sync-point store per ADR-0003 and are listed during review; a Reminders bridge is optional later.
-- **Overdue items:** do not create events in the past. Use the next review date and mark the title `[überfällig]`.
+- **Overdue items:** do not create events in the past. The sync point projects them on the current date and marks the title `[überfällig]`.
 
 Example description for the Consorsbank item:
 
@@ -86,22 +86,22 @@ Do not create the iCloud calendar or add the integration unilaterally. The owner
 
 1. **Owner:** in iCloud Calendar, create **AI Inbox**, choose a distinct colour, and do not share it.
 2. **Owner:** create an app-specific password at `appleid.apple.com` → Sign-In and Security → App-Specific Passwords. Do not use the main Apple ID password.
-3. **Owner:** in HA, add the **CalDAV** integration with:
+3. **Owner (optional):** only if Home Assistant should read or digest AI Inbox events, add the **CalDAV** integration with:
    - URL: `https://caldav.icloud.com/`
    - Username: the Apple ID
    - Password: the app-specific password
-   If the integration offers a calendar picker, select only **AI Inbox**.
-4. **Agent:** discover the new entity with `ha_search(domain_filter="calendar")` and `ha_get_entity`. Confirm the entity ID and that it supports event creation.
-5. **Agent:** create one throwaway test event via `ha_config_set_calendar_event`. Verify it appears on the iPhone within about a minute. Edit and delete it on the iPhone and confirm HA reflects both changes. Do not proceed until two-way sync is proven.
-6. **Owner/Agent:** build/install the `ai-inbox` sync point from this repository (`cargo build --release`), configure `~/Library/Application Support/ai-inbox/config.toml` (see `config.example.toml`) with `caldav_url`, `caldav_username`, and `caldav_calendar_name`, write the iCloud app-specific password directly to the separate `0600` `caldav-password` file, and run `ai-inbox doctor`. The sync point writes directly to iCloud CalDAV because Home Assistant's CalDAV integration only supports event creation (no update or delete); an optional `0600` `ha-token` enables the HA connectivity check in `doctor`. The sync point from ADR-0003/ADR-0004 is the operational store, and the earlier YAML ledger step is superseded.
-7. **Agent:** add the policy in [Agent policy](#agent-policy) to `AGENTS.md`.
+   If the integration offers a calendar picker, select only **AI Inbox**. The sync point writes directly to iCloud CalDAV, so this integration is not required for capture, projection, or triage (ADR-0007).
+4. **Agent (only if the HA integration is configured):** discover the new entity with `ha_search(domain_filter="calendar")` and `ha_get_entity`. Confirm the entity ID and that it supports event creation.
+5. **Agent (only if the HA integration is configured):** create one throwaway test event via `ha_config_set_calendar_event`. Verify it appears on the iPhone within about a minute. Edit and delete it on the iPhone and confirm HA reflects both changes. Do not proceed until two-way sync is proven.
+6. **Owner/Agent:** build/install the `ai-inbox` sync point from this repository (`cargo install --path . --locked`), configure `~/Library/Application Support/ai-inbox/config.toml` (see `config.example.toml`) with `caldav_url`, `caldav_username`, and `caldav_calendar_name`, write the iCloud app-specific password directly to the separate `0600` `caldav-password` file, and run `ai-inbox doctor`. The sync point writes directly to iCloud CalDAV because Home Assistant's CalDAV integration only supports event creation (no update or delete); an optional `0600` `ha-token` enables the HA connectivity check in `doctor` only when `ha_url` is configured. The sync point from ADR-0003/ADR-0004 is the operational store, and the earlier YAML ledger step is superseded.
+7. **Agent:** install the global skill with `npx skills add https://github.com/suhlig/ai-inbox --skill ai-inbox -g` and add the policy in [Agent policy](#agent-policy) to `AGENTS.md`.
 8. **Owner/Agent:** create a recurring 15-minute **“AI-Inbox weekly review”** event in the Privat calendar, once a week. The agent may create it after confirmation.
-9. **Agent:** optionally add a daily HA notification for AI-Inbox events in the next seven days. HA cannot set per-event alarms when it creates CalDAV events, so this or an iOS default alert is the reminder mechanism.
-10. **Agent:** record the final entity ID and calendar name in the repository documentation.
+9. **Agent (optional):** only if HA read access is configured, add a daily HA notification for AI-Inbox events in the next seven days. HA cannot set per-event alarms when it creates CalDAV events, so this or an iOS default alert is the reminder mechanism.
+10. **Agent:** record the final calendar name and, if the HA integration is configured, the entity ID in the repository documentation.
 
 ### Important security note
 
-Never ask the owner to paste the app-specific password into chat. Have them enter it directly in the HA UI and write the local `caldav-password` file themselves. Do not store secrets in the README, operations docs, or `AGENTS.md`.
+Never ask the owner to paste the app-specific password into chat. Have them write it directly to the local `0600` `caldav-password` file themselves, and enter it in the HA UI only if they opt into the optional HA integration. Do not store secrets in the README, operations docs, or `AGENTS.md`.
 
 ## Agent policy
 
@@ -109,18 +109,19 @@ Suggested policy for `AGENTS.md`:
 
 ```text
 Calendar policy
-- The only writable calendar is `calendar.ai_inbox` (iCloud "AI Inbox"). Never create, update, or delete events in any other calendar.
-- Create events only in the future. For overdue items, use the next review date and mark them `[überfällig]`.
-- Title: `[AI][<Kategorie>] <Aktion> – <Quelle>`.
-- Description must include: source document/link, source date, deadline, exact action, and "Erstellt durch KI – bitte prüfen".
+- Use the `ai-inbox` skill and CLI for all AI-discovered reminders and follow-ups; never create, update, or delete calendar events directly.
+- The only calendar the sync point may write is the unshared iCloud "AI Inbox" (`calendar_id` defaults to `calendar.ai_inbox`). Never write to `Familie`, `Privat`, `Arbeit`, external feeds, or HA-local calendars.
+- Create events only in the future. For overdue items, the sync point projects them on the current date and marks them `[überfällig]`.
+- Title: `[AI][<Kategorie>] <Aktion> – <Quelle>`, built by the sync point from `--category`, `--title`, and `--source`.
+- The event description includes source, source date, deadline, action, and "Erstellt durch KI – bitte prüfen"; the sync point owns the format.
 - All-day events for deadlines (end = day after). Timed events only when the source gives a time.
 - No attendees, no invitations, no recurring rules unless explicitly confirmed.
 - Compute a stable `source_key` from the source (document ID, statement date + ID, transaction ID, invoice number, feed UID), not from the event title.
-- Search `calendar.ai_inbox` and the sync-point store (via `check`/`list`, ADR-0004) before creating; update instead of duplicating.
+- Call `ai-inbox check` before `ai-inbox add`; `add` is idempotent and updates the one managed event instead of duplicating.
 - Skip a source key recorded as `dismissed`, `done`, or `promoted`; skip `deferred` or `waiting` until `recheck_after`.
-- After creating or triaging an event, record the decision, date, reason, `recheck_after`, event UID, and optional clarification fields in the sync-point store (ADR-0003/0004).
-- Never delete or move an AI Inbox event without recording the decision in the sync-point store first.
-- Capture only AI-discovered events with a stable source key; do not capture human-authored tasks or build a GTD project/context tracker.
+- Only a human decides. Record `ai-inbox decide` only after the owner confirms conversationally; include reason, `recheck_after`, and optional clarification fields.
+- Never delete or move an AI Inbox event by hand without recording the decision in the sync point first.
+- Capture only AI-discovered items with a stable source key; do not capture human-authored tasks or build a GTD project/context tracker.
 - Optional clarification fields `outcome`, `next_action`, and `waiting_on` are proposals until a human confirms them at triage.
 - No IBANs, account numbers, or amounts in titles.
 - Ask before creating more than 3 events in one run.
@@ -158,16 +159,16 @@ During review:
 6. Review waiting-for items (including `waiting_on` and follow-up dates), tickler-due items, and someday/maybe (`deferred` with no `recheck_after`).
 7. Run the report-only `reconcile` and resolve any orphaned or duplicate projections; hide the AI Inbox again if the owner prefers a pristine trusted view.
 
-Moving or deleting an inbox event removes it from HA's view. The sync-point store, not the calendar, is what prevents recreation. If an event is moved or deleted without a decision record, the AI may recreate it next week. The optional read-only access in the next section helps dedupe against promoted events, but it does not replace the store.
+Moving or deleting an inbox event removes it from HA's view (if HA is configured). The sync-point store, not the calendar, is what prevents recreation. If an event is moved or deleted without a decision record, the AI may recreate it next week. The optional read-only HA access helps dedupe against promoted events, but it does not replace the store.
 
 ## Optional hardening
 
-- **Hard permission boundary:** create a second Apple ID for the agent. Share only **AI Inbox** with it read-write. Use that account in HA CalDAV. HA then physically cannot write to family calendars. This is the cleanest guardrail if the owner wants one.
+- **Hard permission boundary:** create a second Apple ID for the agent. Share only **AI Inbox** with it read-write. Use that account's app-specific password for the sync point's CalDAV adapter and, if used, the HA CalDAV integration. The sync point (and HA) then physically cannot write to family calendars. This is the cleanest guardrail if the owner wants one.
 - **Dedupe and conflict awareness:** share the other calendars with the agent account **read-only**, so it can search for existing events before creating. Without this, expect occasional duplicates after promotion.
 - **Hide the inbox between reviews:** leave it unchecked on iPhone/Mac. The weekly review event reminds the owner to show it.
-- **Daily digest:** an HA automation that notifies the companion app of AI-Inbox events in the next seven days. Useful because HA-created CalDAV events have no per-event alarms.
+- **Daily digest:** an HA automation that notifies the companion app of AI-Inbox events in the next seven days. Useful because the sync point does not set per-event alarms.
 - **iOS default alert:** set the global default alert for all-day events to 09:00 on the day. This affects all calendars, so decide with the owner.
-- **No iCloud credentials in HA:** the sync point already writes through the direct CalDAV adapter on the Mac. If the owner objects to HA also holding the app-specific password, remove the HA CalDAV integration and rely on Calendar.app/iCloud for viewing; HA daily digests over AI Inbox events would no longer be available.
+- **No iCloud credentials in HA:** the HA CalDAV integration is optional and is not used by the sync point's write path. The owner can skip or remove it and rely on Calendar.app/iCloud for viewing; only HA read visibility and daily digests over AI Inbox events would be lost.
 
 ## Backup and restore
 
@@ -204,19 +205,19 @@ ADR-0003 keeps backups local: verified SQLite snapshots plus Time Machine, with 
 - **All-day events:** the end date is exclusive. For a one-day event, `end = start + 1 day`.
 - **List/dedupe:** `ha_config_get_calendar_events` with a time window. Use it before creating.
 - **Update:** pass the event's `uid` to update rather than creating a duplicate.
-- **CalDAV write support:** Home Assistant's CalDAV integration currently exposes `CREATE_EVENT` only (`supported_features: 1`); event update and delete return `not_supported`. The sync point therefore uses its direct CalDAV adapter (`src/calendar.rs`) for create, update, and delete against iCloud, while HA can still list/read the AI Inbox calendar.
+- **CalDAV write support:** Home Assistant's CalDAV integration currently exposes `CREATE_EVENT` only (`supported_features: 1`); event update and delete return `not_supported`. The sync point therefore uses its direct CalDAV adapter (`src/calendar.rs`) for create, update, and delete against iCloud, while HA, if configured, can still list/read the AI Inbox calendar.
 - **Source data:** MoneyMoney/Moneypenny tools (`list_statements`, `read_statement`, `search_transactions`, `list_payments`) are the source for financial items. Re-verify dates and amounts before creating events.
 - **Known entities:** `calendar.burotag` (local_calendar) and `calendar.mahssias` (husqvarna_automower).
 
 ## Definition of done
 
 - AI Inbox exists in iCloud, is unshared, and syncs to iPhone and Mac.
-- HA CalDAV exposes it, and it is the only writable calendar the agent uses; the sync point writes directly to iCloud CalDAV and only to AI Inbox.
-- Create, edit, and delete work in both directions (sync point/HA → iCloud → iPhone and iPhone → iCloud → HA), with updates and deletes performed through the direct CalDAV adapter.
-- The `AGENTS.md` policy is in place.
+- The sync point writes directly to iCloud CalDAV and only to AI Inbox; if the optional HA CalDAV integration is configured, it exposes the same calendar read-only for this project.
+- Create, edit, and delete work through the direct CalDAV adapter and sync to iPhone and Mac; if HA CalDAV is configured, HA reflects both directions.
+- The global `ai-inbox` skill is installed and the `AGENTS.md` policy is in place.
 - The weekly review event exists.
 - The sync-point store from ADR-0003/0004 exists and has a record for every triaged source; the YAML ledger is not used operationally.
 - Re-running the same source does not recreate an item recorded as `dismissed`, `deferred`, `waiting`, `promoted`, or `done`.
 - The weekly review view exposes untriaged, waiting-for, tickler-due, someday/maybe, and overdue items.
 - At least one real item has been created, verified, clarified if needed, and then promoted, deferred, dismissed, or completed with a decision record in the sync-point store.
-- The final entity ID and calendar name are recorded in the repository documentation.
+- The final calendar name and, if the HA integration is configured, the entity ID are recorded in the repository documentation.

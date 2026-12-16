@@ -7,7 +7,7 @@
 
 ## Context
 
-The sync point is a small, local, security-sensitive piece of software. It owns a persistent store, talks to Home Assistant or iCloud, validates records, enforces the state machine, and is called by agents from many separate workspaces. It needs to be reliable and easy to run without per-workspace setup.
+The sync point is a small, local, security-sensitive piece of software. It owns a persistent store, talks to iCloud CalDAV (with optional Home Assistant connectivity checks), validates records, enforces the state machine, and is called by agents from many separate workspaces. It needs to be reliable and easy to run without per-workspace setup.
 
 The owner is not fond of Python. The existing Python scripts in `finanzanalyse` are data-analysis scripts; they do not dictate the implementation language of this component. The owner is leaning toward **Rust or Go** and wants to know whether libraries that exist only in other languages would make a big difference. The macOS host currently has Go, Rust, Node, Ruby, Swift, and `sqlite3` available, so there is no tooling constraint forcing a particular choice.
 
@@ -47,7 +47,7 @@ The owner asked whether libraries that exist only in other languages would chang
 - **SQLite:** Rust has `rusqlite` (with bundled SQLite) and `sqlx`; Go has `database/sql` with `modernc.org/sqlite` or `mattn/go-sqlite3`. Both are mature enough for ACID transactions, WAL, constraints, and migrations.
 - **HTTP, JSON, and WebSocket to Home Assistant:** Rust has `reqwest`, `serde`, and WebSocket crates; Go has the standard `net/http`, `encoding/json`, and mature WebSocket libraries. No language-specific Home Assistant client is required, since Home Assistant exposes REST and WebSocket APIs. Python's `homeassistant` package is aimed at custom components, not external clients, and is not a reason to use Python here.
 - **CLI and configuration:** Rust has `clap`; Go has `cobra` or the standard `flag` package. Both handle structured output and subcommands cleanly. Keychain integration exists in both (`keyring` in Rust, `go-keyring` in Go), or configuration can live in a restricted file.
-- **CalDAV / iCloud:** If the sync point talks to iCloud directly, Go's `emersion/go-webdav` is more mature than Rust's CalDAV client options; Python's `caldav` library is also mature but ruled out by language preference. However, the current design delegates iCloud/CalDAV to Home Assistant and talks to Home Assistant, so this becomes relevant only if Home Assistant's CalDAV integration proves insufficient for update/delete or event lookup. If direct CalDAV becomes a hard requirement, that is a point in favour of Go (or reconsidering the adapter design), not of Python.
+- **CalDAV / iCloud:** If the sync point talks to iCloud directly, Go's `emersion/go-webdav` is more mature than Rust's CalDAV client options; Python's `caldav` library is also mature but ruled out by language preference. At decision time the design delegated iCloud/CalDAV to Home Assistant, so this was a watch item. Home Assistant's CalDAV integration proved insufficient for updates and deletes (ADR-0007); the implemented Rust adapter uses `ureq` and `quick-xml` directly against iCloud and covers the required REPORT, PUT, and DELETE operations, so the caveat did not overturn the language choice. Revisiting the adapter design remains reasonable if broader WebDAV features are later needed.
 - **MCP:** TypeScript has the most mature MCP SDK and the richest feature coverage. Rust and Go have usable MCP libraries (including official or community SDKs) sufficient for a thin adapter exposing a handful of tools such as `check`, `add`, `list`, `decide`, and `reconcile`. If the MCP server were the primary interface with complex resources, sampling, OAuth, or streaming requirements, TypeScript would have an edge; for our thin adapter, it is not decisive.
 - **Apple EventKit / Reminders:** EventKit is an Apple platform API available through Swift/Objective-C (and bridged languages). If we later want a native Apple Reminders bridge or direct EventKit access, a small Swift helper is the natural adapter. That is a reason for a possible Swift helper component, not a reason to make the whole sync point Swift.
 - **Data analysis:** The existing finance analysis scripts use Python and numerical/plotting libraries; that workload is separate from the sync point and does not constrain this decision.
@@ -58,7 +58,7 @@ Conclusion: **Rust and Go are both viable, and no library that exists only in an
 
 Use **Rust** for the sync point. The first version targets **macOS only** and should be a small, self-contained binary. The CLI with JSON output is the first interface; the thin MCP adapter comes later. Go, TypeScript, Ruby, Swift, and Python remain documented above as considered alternatives.
 
-Regardless of language, keep the domain logic in a small core package with adapters for storage and Home Assistant/calendar access, and keep the external contract (commands or tools, JSON shapes, error semantics) language-neutral.
+Regardless of language, keep the domain logic in a small core package with adapters for storage and calendar access (iCloud CalDAV, with optional Home Assistant connectivity checks), and keep the external contract (commands or tools, JSON shapes, error semantics) language-neutral.
 
 ## Consequence analysis
 
@@ -73,4 +73,4 @@ Regardless of language, keep the domain logic in a small core package with adapt
 
 Resolved 2026-12-15: Rust; macOS only for the first version; CLI with JSON first; MCP adapter later; bundled SQLite via `rusqlite`.
 
-- Do we expect to talk to iCloud/CalDAV directly, or strictly through Home Assistant? That affects the value of Rust's CalDAV/WebDAV libraries.
+Resolved 2026-12-16: the sync point talks directly to iCloud CalDAV and Home Assistant is optional and read-only (ADR-0007). The direct Rust adapter covers the required operations.

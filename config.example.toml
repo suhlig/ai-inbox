@@ -13,6 +13,9 @@ caldav_calendar_name = "AI Inbox"
 # (override with AI_INBOX_CALDAV_PASSWORD_FILE).
 
 # Optional Home Assistant connectivity check for `ai-inbox doctor`.
+# Home Assistant is not needed for calendar writes: the sync point writes
+# directly to iCloud CalDAV above. Configure this only if Home Assistant
+# should also read AI Inbox events (for example for a daily digest).
 # The token, if used, is read from ~/Library/Application Support/ai-inbox/ha-token
 # (0600; override with AI_INBOX_HA_TOKEN_FILE).
 # ha_url = "http://homeassistant.local:8123"
