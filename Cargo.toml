@@ -1,0 +1,26 @@
+[package]
+name = "ai-inbox"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Local sync point for AI-discovered reminders and follow-ups"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+base64 = "0.23"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+quick-xml = "0.41"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+toml = "1"
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+assert_cmd = "2"
+tempfile = "3"

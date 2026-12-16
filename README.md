@@ -36,12 +36,22 @@ AI Inbox is not a task manager, project planner, or universal GTD tracker. GTD i
 | Language / runtime | Rust; macOS only for the first version |
 | Store | SQLite in WAL mode; separate application data directory; one item per `source_key` forever; append-only decisions; no direct database access |
 | Interface | Global `ai-inbox` skill plus CLI with JSON output first; thin MCP adapter later; sync point only on the Mac; other workspaces call the CLI |
-| Calendar | Unshared iCloud **AI Inbox** calendar, written only by the sync point; Home Assistant/CalDAV is the current adapter assumption |
+| Calendar | Unshared iCloud **AI Inbox** calendar, written only by the sync point via direct CalDAV; Home Assistant's CalDAV integration only supports event creation, so HA is used for read visibility |
+| Backup | Local `VACUUM INTO` snapshots via `ai-inbox backup` (verified, explicit-target restore) plus Time Machine; no application-level encryption or S3 upload |
 | Review | Weekly GTD-style review; owner decides, agent records confirmed decisions |
+
+## Implementation
+
+The sync point is the Rust binary built from this repository:
+
+- `cargo build --release` produces `target/release/ai-inbox`; `cargo test` runs unit tests and CLI integration tests with temporary databases and no calendars or Home Assistant required.
+- All commands emit JSON on stdout; failures emit `{"ok":false,"error":"..."}` on stderr and exit non-zero. Commands: `doctor` (alias `validate`), `check`, `add`, `list`, `review`, `decide`, `reconcile`, `backup`, `verify-backup`, `restore`, `version`.
+- Core modules: `model.rs` (domain, state semantics, event contract), `db.rs` and `store.rs` (SQLite schema/migrations, append-only decisions, projections), `projection.rs` (store-first projection and read-only reconcile), `calendar.rs` (direct iCloud CalDAV adapter with discovery, REPORT, PUT, and DELETE), `backup.rs` (local snapshot/restore), `doctor.rs`, and `cli.rs`.
+- Configuration lives in `~/Library/Application Support/ai-inbox/config.toml` with the iCloud app-specific password in the separate `caldav-password` file (`0600`); an optional `ha-token` (`0600`) enables the Home Assistant connectivity check in `doctor`. See `config.example.toml` and the [operations documentation](docs/operations.md).
 
 ## Status
 
-Design accepted in the ADRs (2026-12-15); implementation has not started.
+Initial implementation exists (2026-12-16): Rust CLI, SQLite store, direct iCloud CalDAV projection adapter, review/reconcile, and local backup/restore. Calendar setup remains owner-gated by the [setup checklist](docs/operations.md#setup-checklist); until iCloud CalDAV is configured, dated items are stored with an explicit pending projection.
 
 ## Documentation
 

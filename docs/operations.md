@@ -93,7 +93,7 @@ Do not create the iCloud calendar or add the integration unilaterally. The owner
    If the integration offers a calendar picker, select only **AI Inbox**.
 4. **Agent:** discover the new entity with `ha_search(domain_filter="calendar")` and `ha_get_entity`. Confirm the entity ID and that it supports event creation.
 5. **Agent:** create one throwaway test event via `ha_config_set_calendar_event`. Verify it appears on the iPhone within about a minute. Edit and delete it on the iPhone and confirm HA reflects both changes. Do not proceed until two-way sync is proven.
-6. **Agent:** use the sync point from ADR-0003/ADR-0004 as the operational store; the earlier YAML ledger step is superseded. Implement or install the sync point before relying on decision memory and projection.
+6. **Owner/Agent:** build/install the `ai-inbox` sync point from this repository (`cargo build --release`), configure `~/Library/Application Support/ai-inbox/config.toml` (see `config.example.toml`) with `caldav_url`, `caldav_username`, and `caldav_calendar_name`, write the iCloud app-specific password directly to the separate `0600` `caldav-password` file, and run `ai-inbox doctor`. The sync point writes directly to iCloud CalDAV because Home Assistant's CalDAV integration only supports event creation (no update or delete); an optional `0600` `ha-token` enables the HA connectivity check in `doctor`. The sync point from ADR-0003/ADR-0004 is the operational store, and the earlier YAML ledger step is superseded.
 7. **Agent:** add the policy in [Agent policy](#agent-policy) to `AGENTS.md`.
 8. **Owner/Agent:** create a recurring 15-minute **“AI-Inbox weekly review”** event in the Privat calendar, once a week. The agent may create it after confirmation.
 9. **Agent:** optionally add a daily HA notification for AI-Inbox events in the next seven days. HA cannot set per-event alarms when it creates CalDAV events, so this or an iOS default alert is the reminder mechanism.
@@ -101,7 +101,7 @@ Do not create the iCloud calendar or add the integration unilaterally. The owner
 
 ### Important security note
 
-Never ask the owner to paste the app-specific password into chat. Have them enter it directly in the HA UI. Do not store secrets in the README, operations docs, or `AGENTS.md`.
+Never ask the owner to paste the app-specific password into chat. Have them enter it directly in the HA UI and write the local `caldav-password` file themselves. Do not store secrets in the README, operations docs, or `AGENTS.md`.
 
 ## Agent policy
 
@@ -126,6 +126,24 @@ Calendar policy
 - Ask before creating more than 3 events in one run.
 ```
 
+## CLI command surface
+
+All commands emit JSON on stdout; failures emit `{"ok":false,"error":"..."}` on stderr and exit non-zero. `doctor` returns its full report on stdout and exits non-zero when `ok` is false.
+
+| Command | Purpose |
+|---|---|
+| `ai-inbox check --source-key <key>` | Read-only status lookup; returns `create`, `exists`, `skip`, `wait`, or `recheck`. |
+| `ai-inbox add --source-key <key> --source <name> --source-date YYYY-MM-DD --title <text> [--category <c>] [--due-date YYYY-MM-DD] [--outcome ...] [--next-action ...] [--waiting-on ...] [--dry-run]` | Capture an item idempotently by `source_key`, then run the projection pass; the item and decision commit even if the calendar is unavailable, with an explicit pending projection. |
+| `ai-inbox list [--state ...] [--category ...] [--source ...] [--waiting-on ...] [--due-from ...] [--due-to ...] [--recheck-from ...] [--recheck-to ...] [--undated] [--history]` | Read-only query of current items and optional decision history. |
+| `ai-inbox review` | Read-only weekly queues: untriaged, due/overdue, waiting-for, tickler-due, someday/maybe, orphaned projections, plus aging counts and projection issues. |
+| `ai-inbox decide --source-key <key> --decision promoted|dismissed|deferred|waiting|done --reason <text> [--actor agent|human] [--recheck-after YYYY-MM-DD] [--outcome ...] [--next-action ...] [--waiting-on ...] [--dry-run]` | Append a confirmed decision, update clarification fields, and run the projection pass; `promoted` is terminal for the AI Inbox. |
+| `ai-inbox reconcile` | Read-only comparison with the calendar: reports missing, stale, duplicate, orphaned, and unknown events; never repairs. |
+| `ai-inbox doctor` (alias `validate`) | Checks schema version, `PRAGMA integrity_check`, config/token/password permissions, CalDAV login and calendar discovery, optional Home Assistant connectivity, and local backups. |
+| `ai-inbox backup [--to <path>]` | Takes a verified local `VACUUM INTO` snapshot; refuses to overwrite an existing file. |
+| `ai-inbox verify-backup --file <path>` | Checks a backup file's integrity and schema version. |
+| `ai-inbox restore --from <path> --to <path>` | Restores into an explicit target database path and verifies the result. |
+| `ai-inbox version` | Prints the binary version as JSON. |
+
 ## Weekly review
 
 A recurring 15-minute event in the human Privat calendar, ideally Sunday evening. This is the GTD “reflect” step for the AI Inbox only; the owner's own projects and action lists remain in the owner's trusted tools. The owner runs this conversationally with an agent; the agent executes the review and decision calls after the owner confirms each decision. The owner is not expected to type CLI commands.
@@ -149,7 +167,20 @@ Moving or deleting an inbox event removes it from HA's view. The sync-point stor
 - **Hide the inbox between reviews:** leave it unchecked on iPhone/Mac. The weekly review event reminds the owner to show it.
 - **Daily digest:** an HA automation that notifies the companion app of AI-Inbox events in the next seven days. Useful because HA-created CalDAV events have no per-event alarms.
 - **iOS default alert:** set the global default alert for all-day events to 09:00 on the day. This affects all calendars, so decide with the owner.
-- **No iCloud credentials in HA:** if the owner objects to storing an app-specific password in HA, use a small local CalDAV writer on the Mac instead. The calendar layout and event contract stay identical.
+- **No iCloud credentials in HA:** the sync point already writes through the direct CalDAV adapter on the Mac. If the owner objects to HA also holding the app-specific password, remove the HA CalDAV integration and rely on Calendar.app/iCloud for viewing; HA daily digests over AI Inbox events would no longer be available.
+
+## Backup and restore
+
+ADR-0003 keeps backups local: verified SQLite snapshots plus Time Machine, with no application-level encryption or S3 upload.
+
+- **Live database:** `~/Library/Application Support/ai-inbox/inbox.sqlite` (overridable by `AI_INBOX_DB`).
+- **Take a backup:** run `ai-inbox backup` to write a verified snapshot to `~/Library/Application Support/ai-inbox/backups/inbox-YYYYMMDD-HHMMSS.sqlite`, or use `ai-inbox backup --to /path/backup.sqlite` for a specific target. The command uses `VACUUM INTO`, writes atomically through a temporary file, refuses to overwrite an existing target, and runs `PRAGMA integrity_check` on the snapshot.
+- **Verify a backup file:** `ai-inbox verify-backup --file /path/backup.sqlite` checks integrity and schema version without modifying the file.
+- **Restore drill or recovery:** run `ai-inbox restore --from /path/backup.sqlite --to /path/restored.sqlite`, then `AI_INBOX_DB=/path/restored.sqlite ai-inbox doctor` and `AI_INBOX_DB=/path/restored.sqlite ai-inbox list`. Restore always requires an explicit target so a drill cannot overwrite the live database by accident; for real recovery, make sure no other `ai-inbox` command is running, restore to the live database path (or restore to a new path and switch `AI_INBOX_DB`), then run `ai-inbox doctor`.
+- **Time Machine:** the live database and backups live under `~/Library/Application Support/ai-inbox/`, which Time Machine covers by default; verify that folder is not excluded from Time Machine backups.
+- **Schedule:** run `ai-inbox backup` after the weekly review or from a `launchd` job; keep snapshots local and let Time Machine copy the folder off-machine.
+- **Restore drills:** periodically restore the newest backup to a temporary path, run `doctor` and `list` against it, then delete the temporary copy. Record the date of the last successful drill in the weekly review notes.
+- **Hygiene:** keep the live database and backup artifacts out of Git; they are private owner data.
 
 ## Anti-patterns
 
@@ -173,15 +204,15 @@ Moving or deleting an inbox event removes it from HA's view. The sync-point stor
 - **All-day events:** the end date is exclusive. For a one-day event, `end = start + 1 day`.
 - **List/dedupe:** `ha_config_get_calendar_events` with a time window. Use it before creating.
 - **Update:** pass the event's `uid` to update rather than creating a duplicate.
-- **Test write support:** HA's CalDAV integration supports create/update/delete, but verify with a throwaway event against iCloud before relying on it. If iCloud rejects the write, fall back to the local CalDAV writer described in [Optional hardening](#optional-hardening).
+- **CalDAV write support:** Home Assistant's CalDAV integration currently exposes `CREATE_EVENT` only (`supported_features: 1`); event update and delete return `not_supported`. The sync point therefore uses its direct CalDAV adapter (`src/calendar.rs`) for create, update, and delete against iCloud, while HA can still list/read the AI Inbox calendar.
 - **Source data:** MoneyMoney/Moneypenny tools (`list_statements`, `read_statement`, `search_transactions`, `list_payments`) are the source for financial items. Re-verify dates and amounts before creating events.
 - **Known entities:** `calendar.burotag` (local_calendar) and `calendar.mahssias` (husqvarna_automower).
 
 ## Definition of done
 
 - AI Inbox exists in iCloud, is unshared, and syncs to iPhone and Mac.
-- HA CalDAV exposes it, and it is the only writable calendar the agent uses.
-- Create, edit, and delete work in both directions (HA → iCloud → iPhone and iPhone → iCloud → HA).
+- HA CalDAV exposes it, and it is the only writable calendar the agent uses; the sync point writes directly to iCloud CalDAV and only to AI Inbox.
+- Create, edit, and delete work in both directions (sync point/HA → iCloud → iPhone and iPhone → iCloud → HA), with updates and deletes performed through the direct CalDAV adapter.
 - The `AGENTS.md` policy is in place.
 - The weekly review event exists.
 - The sync-point store from ADR-0003/0004 exists and has a record for every triaged source; the YAML ledger is not used operationally.
