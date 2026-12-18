@@ -14,6 +14,7 @@ Status legend: **Proposed** means open for discussion; **Accepted** means the de
 | [0006](0006-original-proposal-context.md) | Original proposal context and superseded choices | Historical record (2026-12-15) — current behavior is in README, operations, and ADR-0001–0005 and 0007 |
 | [0007](0007-calendar-adapter-and-home-assistant-role.md) | Calendar adapter and Home Assistant role | Accepted (2026-12-16) — direct iCloud CalDAV adapter with app-specific password; amended 2026-12-18: Home Assistant support removed from the codebase |
 | [0008](0008-reminder-bridge-and-projection-surface.md) | Reminders bridge and projection surface | Accepted (2026-12-18) — EventKit/Swift bridge; reminders list **AI Inbox** for all open items (undated included); durable source link in URL field; real past due dates, all-day; retire calendar after migrating open items; URL handler deferred |
+| [0009](0009-reminders-lists-as-gtd-projects.md) | Reminders lists as GTD projects | Proposed (2026-12-18) — one list per active project plus fixed managed state lists; three ownership tiers; confirmation gate; co-edited managed lists with read-back; EventKit constraints to verify |
 
 ## Owner decisions recorded on 2026-12-14
 
