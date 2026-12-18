@@ -6,16 +6,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 
-pub const DEFAULT_CALENDAR_ENTITY: &str = "calendar.ai_inbox";
+pub const CALENDAR_ID: &str = "calendar.ai_inbox";
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub app_dir: PathBuf,
     pub config_path: PathBuf,
-    pub token_path: PathBuf,
     pub db_path: PathBuf,
-    pub ha_url: Option<String>,
-    pub calendar_entity: String,
     pub caldav_url: Option<String>,
     pub caldav_username: Option<String>,
     pub caldav_calendar_name: String,
@@ -24,8 +21,6 @@ pub struct Config {
 
 #[derive(Debug, Default, Deserialize)]
 struct FileConfig {
-    ha_url: Option<String>,
-    calendar_entity: Option<String>,
     db_path: Option<PathBuf>,
     caldav_url: Option<String>,
     caldav_username: Option<String>,
@@ -35,7 +30,6 @@ struct FileConfig {
 #[derive(Debug, Serialize)]
 pub struct PermissionInfo {
     pub config: Option<String>,
-    pub token: Option<String>,
     pub caldav_password: Option<String>,
     pub warnings: Vec<String>,
 }
@@ -67,21 +61,8 @@ impl Config {
             .or_else(|| file.db_path.as_deref().map(expand_tilde))
             .unwrap_or_else(|| app_dir.join("inbox.sqlite"));
 
-        let token_path =
-            env_path("AI_INBOX_HA_TOKEN_FILE").unwrap_or_else(|| app_dir.join("ha-token"));
         let caldav_password_path = env_path("AI_INBOX_CALDAV_PASSWORD_FILE")
             .unwrap_or_else(|| app_dir.join("caldav-password"));
-
-        let calendar_entity = file
-            .calendar_entity
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| DEFAULT_CALENDAR_ENTITY.to_string());
-
-        let ha_url = file
-            .ha_url
-            .map(|s| s.trim().trim_end_matches('/').to_string())
-            .filter(|s| !s.is_empty());
 
         let caldav_username = file
             .caldav_username
@@ -105,19 +86,12 @@ impl Config {
         Ok(Config {
             app_dir,
             config_path,
-            token_path,
             db_path,
-            ha_url,
-            calendar_entity,
             caldav_url,
             caldav_username,
             caldav_calendar_name,
             caldav_password_path,
         })
-    }
-
-    pub fn read_token(&self) -> Result<Option<String>> {
-        read_secret_file(&self.token_path, "Home Assistant token")
     }
 
     pub fn read_caldav_password(&self) -> Result<Option<String>> {
@@ -131,12 +105,10 @@ impl Config {
     pub fn permission_info(&self) -> PermissionInfo {
         let mut warnings = Vec::new();
         let config = check_permissions(&self.config_path, "config", &mut warnings);
-        let token = check_permissions(&self.token_path, "token", &mut warnings);
         let caldav_password =
             check_permissions(&self.caldav_password_path, "caldav password", &mut warnings);
         PermissionInfo {
             config,
-            token,
             caldav_password,
             warnings,
         }

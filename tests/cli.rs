@@ -7,8 +7,7 @@ fn cmd(dir: &TempDir) -> Command {
     command
         .env("HOME", dir.path())
         .env("AI_INBOX_CONFIG", dir.path().join("config.toml"))
-        .env("AI_INBOX_DB", dir.path().join("inbox.sqlite"))
-        .env("AI_INBOX_HA_TOKEN_FILE", dir.path().join("ha-token"));
+        .env("AI_INBOX_DB", dir.path().join("inbox.sqlite"));
     command
 }
 
@@ -359,7 +358,6 @@ fn doctor_backup_verify_and_restore_roundtrip() {
     assert_eq!(doctor["ok"], true);
     assert_eq!(doctor["schema_version"], 1);
     assert_eq!(doctor["integrity_check"], "ok");
-    assert_eq!(doctor["ha"]["configured"], false);
 
     let backup_path = dir.path().join("backup.sqlite");
     let backup = run_ok(cmd(&dir).args(["backup", "--to", backup_path.to_str().unwrap()]));
@@ -387,25 +385,4 @@ fn doctor_backup_verify_and_restore_roundtrip() {
     let listed = run_ok(restored_cmd.args(["list"]));
     assert_eq!(listed["count"], 1);
     assert_eq!(listed["items"][0]["source_key"], "k1");
-}
-
-#[test]
-fn doctor_reports_unconfigured_home_assistant_when_url_is_set() {
-    let dir = TempDir::new().unwrap();
-    let config_path = dir.path().join("config.toml");
-    std::fs::write(
-        &config_path,
-        "ha_url = \"http://127.0.0.1:1\"\ncalendar_entity = \"calendar.ai_inbox\"\n",
-    )
-    .unwrap();
-    let output = cmd(&dir).arg("doctor").output().unwrap();
-    assert!(!output.status.success());
-    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["ok"], false);
-    assert_eq!(value["ha"]["configured"], false);
-    assert!(value["warnings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|warning| warning.as_str().unwrap().contains("token")));
 }

@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::calendar::{probe_caldav, probe_ha};
+use crate::calendar::probe_caldav;
 use crate::config::Config;
 use crate::db::{integrity_check, open_and_migrate, schema_version};
 use crate::error::Result;
@@ -21,13 +21,6 @@ pub fn run(config: &Config) -> Result<(Value, bool)> {
         warnings.push(format!("database integrity check failed: {integrity}"));
     }
 
-    let ha = probe_ha(config);
-    if !ha.url.is_empty() && (!ha.configured || !ha.reachable || !ha.calendar_found) {
-        if let Some(err) = &ha.error {
-            warnings.push(format!("Home Assistant: {err}"));
-        }
-    }
-
     let caldav = probe_caldav(config);
     if !caldav.url.is_empty() && (!caldav.configured || !caldav.reachable || !caldav.calendar_found)
     {
@@ -38,10 +31,9 @@ pub fn run(config: &Config) -> Result<(Value, bool)> {
 
     let backups = backup_summary(&config.backups_dir());
 
-    let ha_ok = ha.url.is_empty() || (ha.configured && ha.reachable && ha.calendar_found);
     let caldav_ok =
         caldav.url.is_empty() || (caldav.configured && caldav.reachable && caldav.calendar_found);
-    let ok = integrity == "ok" && ha_ok && caldav_ok;
+    let ok = integrity == "ok" && caldav_ok;
 
     let report = json!({
         "ok": ok,
@@ -53,7 +45,6 @@ pub fn run(config: &Config) -> Result<(Value, bool)> {
         "schema_version": version,
         "integrity_check": integrity,
         "permissions": permissions,
-        "ha": ha,
         "caldav": caldav,
         "backups": backups,
         "warnings": warnings,

@@ -65,8 +65,7 @@ const REPORT_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
   </c:filter>
 </c:calendar-query>"#;
 
-/// Direct CalDAV client used for iCloud, because Home Assistant's CalDAV
-/// integration only supports event creation (no update or delete).
+/// Direct CalDAV client used for iCloud.
 pub struct CalDavCalendar {
     base_url: String,
     username: String,
@@ -384,111 +383,6 @@ pub fn probe_caldav(config: &Config) -> CalDavProbe {
                 calendar_found: false,
                 error: Some(err.to_string()),
             },
-        },
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct HaProbe {
-    pub url: String,
-    pub configured: bool,
-    pub reachable: bool,
-    pub calendar_entity: String,
-    pub calendar_found: bool,
-    pub error: Option<String>,
-}
-
-/// Optional Home Assistant connectivity/entity check for `doctor`.
-pub fn probe_ha(config: &Config) -> HaProbe {
-    let Some(url) = config.ha_url.clone() else {
-        return HaProbe {
-            url: String::new(),
-            configured: false,
-            reachable: false,
-            calendar_entity: config.calendar_entity.clone(),
-            calendar_found: false,
-            error: None,
-        };
-    };
-    let token = match config.read_token() {
-        Ok(Some(token)) => token,
-        Ok(None) => {
-            return HaProbe {
-                url,
-                configured: false,
-                reachable: false,
-                calendar_entity: config.calendar_entity.clone(),
-                calendar_found: false,
-                error: Some(format!(
-                    "token file is missing or empty: {}",
-                    config.token_path.display()
-                )),
-            };
-        }
-        Err(err) => {
-            return HaProbe {
-                url,
-                configured: true,
-                reachable: false,
-                calendar_entity: config.calendar_entity.clone(),
-                calendar_found: false,
-                error: Some(err.to_string()),
-            };
-        }
-    };
-
-    let agent = build_agent(Duration::from_secs(5));
-    let url = format!(
-        "{}/api/states/{}",
-        url.trim_end_matches('/'),
-        config.calendar_entity
-    );
-    match agent
-        .get(&url)
-        .header("Authorization", &format!("Bearer {token}"))
-        .header("Accept", "application/json")
-        .call()
-    {
-        Ok(mut response) => {
-            let status = response.status();
-            let body = response.body_mut().read_to_string().unwrap_or_default();
-            if status.is_success() {
-                HaProbe {
-                    url,
-                    configured: true,
-                    reachable: true,
-                    calendar_entity: config.calendar_entity.clone(),
-                    calendar_found: true,
-                    error: None,
-                }
-            } else if status.as_u16() == 401 {
-                HaProbe {
-                    url,
-                    configured: false,
-                    reachable: false,
-                    calendar_entity: config.calendar_entity.clone(),
-                    calendar_found: false,
-                    error: Some("Home Assistant authentication failed (HTTP 401)".into()),
-                }
-            } else {
-                let _ = body;
-                HaProbe {
-                    url,
-                    configured: true,
-                    reachable: true,
-                    calendar_entity: config.calendar_entity.clone(),
-                    calendar_found: false,
-                    error: Some(format!("calendar entity check returned HTTP {status}")),
-                }
-            }
-        }
-        Err(err) => HaProbe {
-            url,
-            configured: true,
-            reachable: false,
-            calendar_entity: config.calendar_entity.clone(),
-            calendar_found: false,
-            error: Some(format!("Home Assistant request failed: {err}")),
         },
     }
 }

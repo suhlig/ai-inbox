@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::backup::{self, default_backup_path, verify_file};
 use crate::calendar::CalDavCalendar;
-use crate::config::Config;
+use crate::config::{Config, CALENDAR_ID};
 use crate::db::{open_and_migrate, schema_version};
 use crate::error::{Error, Result};
 use crate::model::{
@@ -40,7 +40,7 @@ pub struct Cli {
 enum Command {
     /// Print the version as JSON.
     Version,
-    /// Check paths, schema, integrity, permissions, Home Assistant, and backups.
+    /// Check paths, schema, integrity, permissions, and backups.
     #[command(visible_alias = "validate")]
     Doctor,
     /// Check whether a source key is known and what the caller should do.
@@ -496,7 +496,7 @@ fn cmd_add(
                         existing.item.id,
                         &decision_input,
                         new_due,
-                        &config.calendar_entity,
+                        CALENDAR_ID,
                         now,
                     )?;
                     let outcome = run_projection(conn, config, existing.item.id, today, now)?;
@@ -536,7 +536,7 @@ fn cmd_add(
         &input,
         Actor::Agent,
         "captured via add",
-        &config.calendar_entity,
+        CALENDAR_ID,
         now,
     )?;
     let outcome = run_projection(conn, config, captured.item_id, today, now)?;
@@ -598,14 +598,7 @@ fn cmd_decide(
             "desired_state": desired.as_str(),
         }));
     }
-    append_decision(
-        conn,
-        view.item.id,
-        input,
-        None,
-        &config.calendar_entity,
-        now,
-    )?;
+    append_decision(conn, view.item.id, input, None, CALENDAR_ID, now)?;
     let outcome = run_projection(conn, config, view.item.id, today, now)?;
     let updated = load_view_by_id(conn, view.item.id)?.unwrap();
     Ok(json!({
@@ -847,7 +840,7 @@ fn cmd_reconcile(conn: &Connection, config: &Config, today: NaiveDate) -> Result
     let report = projection::scan(&calendar, &views, today)?;
     let mut value = serde_json::to_value(report)?;
     if let Some(object) = value.as_object_mut() {
-        object.insert("calendar_entity".into(), json!(config.calendar_entity));
+        object.insert("calendar_id".into(), json!(CALENDAR_ID));
         object.insert("date".into(), json!(today));
     }
     Ok(value)

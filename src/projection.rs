@@ -169,8 +169,7 @@ fn apply_present(
         }
         None => {
             calendar.create_event(spec)?;
-            // Home Assistant's create command does not return the UID, so
-            // re-list and adopt the event carrying our marker.
+            // Re-list and adopt the event carrying our marker.
             let events = calendar.list_events(window_start, window_end)?;
             let matches: Vec<RemoteEvent> = events
                 .into_iter()

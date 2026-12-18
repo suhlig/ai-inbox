@@ -2,8 +2,6 @@
 # Copy to ~/Library/Application Support/ai-inbox/config.toml and run: chmod 600 <config>.
 
 # Direct iCloud CalDAV settings used by the sync point for projection writes.
-# Home Assistant's CalDAV integration only supports event creation and cannot
-# update or delete events, so ai-inbox writes through CalDAV directly.
 caldav_url = "https://caldav.icloud.com/"
 caldav_username = "you@example.com"
 caldav_calendar_name = "AI Inbox"
@@ -11,15 +9,6 @@ caldav_calendar_name = "AI Inbox"
 # The iCloud app-specific password is read from a separate 0600 file:
 # ~/Library/Application Support/ai-inbox/caldav-password
 # (override with AI_INBOX_CALDAV_PASSWORD_FILE).
-
-# Optional Home Assistant connectivity check for `ai-inbox doctor`.
-# Home Assistant is not needed for calendar writes: the sync point writes
-# directly to iCloud CalDAV above. Configure this only if Home Assistant
-# should also read AI Inbox events (for example for a daily digest).
-# The token, if used, is read from ~/Library/Application Support/ai-inbox/ha-token
-# (0600; override with AI_INBOX_HA_TOKEN_FILE).
-# ha_url = "http://homeassistant.local:8123"
-# calendar_entity = "calendar.ai_inbox"
 
 # Optional database path override; defaults to
 # ~/Library/Application Support/ai-inbox/inbox.sqlite (overridable with AI_INBOX_DB).

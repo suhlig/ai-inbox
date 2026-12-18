@@ -1,6 +1,6 @@
 # ADR-0007: Calendar adapter and Home Assistant role
 
-- **Status:** Accepted (2026-12-16; records the implemented calendar adapter: direct iCloud CalDAV, with Home Assistant optional and read-only)
+- **Status:** Accepted (2026-12-16; records the implemented calendar adapter: direct iCloud CalDAV, with Home Assistant optional and read-only; amended 2026-12-18: Home Assistant support removed from the codebase)
 - **Date:** 2026-12-16
 - **Deciders:** Steffen (owner)
 - **Related:** [ADR-0002](0002-implementation-language-and-runtime.md), [ADR-0004](0004-integration-surface-and-discovery.md), [ADR-0005](0005-projection-and-outbox.md), [Operations](../operations.md)
@@ -25,10 +25,14 @@ Use the **direct iCloud CalDAV adapter** in the sync point as the only calendar 
 
 Home Assistant's CalDAV integration is **optional** and has no role in the sync point's write path. It may be configured only if the owner wants Home Assistant read visibility, dedupe against promoted events, or a daily digest of AI Inbox events. The optional `ha_url` and `calendar_entity` configuration and `ha-token` file enable the connectivity check in `ai-inbox doctor`; without them, Home Assistant is not contacted.
 
+### Amendment (2026-12-18)
+
+The owner no longer uses Home Assistant in this project, so Home Assistant support was removed from the codebase: the optional `ha_url`, `calendar_entity`, and `ha-token`/`AI_INBOX_HA_TOKEN_FILE` configuration, the `probe_ha` check and its `doctor` output, the `permissions.token` field, and the HA test fixture are gone. `calendar_id` remains the fixed value `calendar.ai_inbox` for projection bookkeeping. Home Assistant is not part of the sync point, its configuration, or its setup. Mentions of Home Assistant in earlier ADRs are historical context.
+
 ## Consequences
 
 - Calendar create, update, delete, and reconciliation work through the direct CalDAV adapter and do not depend on Home Assistant being available.
 - The owner may skip or remove the Home Assistant CalDAV integration; the AI Inbox calendar still syncs between iCloud, iPhone, Mac, and the sync point. Only the optional HA read visibility and digest automations would be lost.
 - The app-specific password is held by the sync point regardless of whether Home Assistant also uses it. The owner enters it directly into the `0600` file and must not paste it into chat.
-- The setup checklist in [operations documentation](../operations.md) treats the Home Assistant CalDAV integration and two-way HA verification as optional, and records the calendar name and, when present, the HA entity ID.
+- The setup checklist in [operations documentation](../operations.md) records the calendar name; Home Assistant setup and verification were removed by the 2026-12-18 amendment.
 - ADR-0002's remaining question about direct CalDAV is resolved: the Rust direct adapter met the need.

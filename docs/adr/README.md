@@ -12,7 +12,7 @@ Status legend: **Proposed** means open for discussion; **Accepted** means the de
 | [0004](0004-integration-surface-and-discovery.md) | Integration surface and agent discovery (skill plus sync point) | Accepted (2026-12-15) — global skill, CLI with JSON, MCP adapter later, sync point only on the Mac, other workspaces call the CLI, only humans triage (AI may suggest), first-class review view |
 | [0005](0005-projection-and-outbox.md) | Projection state, write ordering, and reconciliation | Accepted (2026-12-15) — store-first projection, `projections` table, `Quelle-ID` marker, report-only reconcile, removal only after decision stored |
 | [0006](0006-original-proposal-context.md) | Original proposal context and superseded choices | Historical record (2026-12-15) — current behavior is in README, operations, and ADR-0001–0005 and 0007 |
-| [0007](0007-calendar-adapter-and-home-assistant-role.md) | Calendar adapter and Home Assistant role | Accepted (2026-12-16) — direct iCloud CalDAV adapter with app-specific password; Home Assistant optional and read-only; HA CalDAV not required |
+| [0007](0007-calendar-adapter-and-home-assistant-role.md) | Calendar adapter and Home Assistant role | Accepted (2026-12-16) — direct iCloud CalDAV adapter with app-specific password; amended 2026-12-18: Home Assistant support removed from the codebase |
 
 ## Owner decisions recorded on 2026-12-14
 
@@ -33,6 +33,7 @@ Status legend: **Proposed** means open for discussion; **Accepted** means the de
 - **Storage and config (2026-12-15):** database `~/Library/Application Support/ai-inbox/inbox.sqlite` (`AI_INBOX_DB`), config `~/Library/Application Support/ai-inbox/config.toml` (`AI_INBOX_CONFIG`, `0600`), separate `0600` HA token file (optional after ADR-0007; the CalDAV password has its own `0600` file), and doctor output as defined in ADR-0003.
 - **Name (2026-12-15):** the new repository, tool, CLI, and global skill are named `ai-inbox`.
 - **Calendar adapter and skill packaging (2026-12-16):** ADR-0007 records the implemented direct iCloud CalDAV adapter and treats Home Assistant as optional read-only visibility; the global skill source lives in `skills/ai-inbox/SKILL.md` and installs with `npx skills add https://github.com/suhlig/ai-inbox --skill ai-inbox -g`.
+- **Home Assistant removed (2026-12-18):** the owner no longer uses Home Assistant in this project. HA config fields (`ha_url`, `calendar_entity`), the `ha-token` file, the `probe_ha` connectivity check and its `doctor` output, `permissions.token`, and the HA test fixture were removed; see the ADR-0007 amendment. Mentions of HA in earlier ADRs are historical.
 
 ## How we will decide
 

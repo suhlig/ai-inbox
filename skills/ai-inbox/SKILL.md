@@ -17,9 +17,9 @@ AI Inbox is a local macOS sync point for AI-discovered reminders and follow-ups.
 ## Hard rules
 
 - Use only the `ai-inbox` CLI (or a future MCP adapter that serves the same core). Never open the SQLite database directly; its default path is `~/Library/Application Support/ai-inbox/inbox.sqlite`.
-- Never create, update, or delete calendar events directly, including through Home Assistant. Only the sync point writes to the AI Inbox calendar, and only to that calendar.
-- Never write to `Familie`, `Privat`, `Arbeit`, external feeds, or HA-local calendars.
-- Never edit config or secret files (`config.toml`, `caldav-password`, `ha-token`) and never ask the owner to paste secrets into chat.
+- Never create, update, or delete calendar events directly. Only the sync point writes to the AI Inbox calendar, and only to that calendar.
+- Never write to `Familie`, `Privat`, `Arbeit`, or external feeds.
+- Never edit config or secret files (`config.toml`, `caldav-password`) and never ask the owner to paste secrets into chat.
 - Capture only AI-discovered items with a stable `source_key`; never capture human-authored tasks or build a GTD project/context tracker.
 - Only a human decides. AI may propose `outcome`, `next_action`, dates, and dispositions, but record a triage decision only after the owner confirms it conversationally.
 - Never delete or move an AI Inbox event by hand; record the decision through the sync point first. The sync point removes an AI Inbox event only after `dismissed` or `done` is safely stored; for `promoted`, the owner moves the event and the sync point never touches human calendars.
