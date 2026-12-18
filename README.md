@@ -75,4 +75,4 @@ Setup and the first Reminders access prompt remain owner-gated by the [setup che
 ## Documentation
 
 - [Architecture decision records](docs/adr/README.md)
-- [Operations, setup, and reminder contract](docs/operations.md)
+- [Review runbook, setup, and what to expect](docs/operations.md)
