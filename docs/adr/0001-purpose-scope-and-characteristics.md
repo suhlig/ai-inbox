@@ -3,7 +3,7 @@
 - **Status:** Accepted (2026-12-15; owner decisions: GTD accepted as a narrow major influence, inbox private to the owner, immediate calendar projection, no legal or retention constraints, decision history kept forever, undated waiting items are first-class)
 - **Date:** 2026-12-14
 - **Deciders:** Steffen (owner), next implementation agent
-- **Related:** [README](../../README.md), [ADR-0002](0002-implementation-language-and-runtime.md), [ADR-0003](0003-persistence-and-data-model.md), [ADR-0004](0004-integration-surface-and-discovery.md), [ADR-0006](0006-original-proposal-context.md)
+- **Related:** [README](../../README.md), [ADR-0002](0002-implementation-language-and-runtime.md), [ADR-0003](0003-persistence-and-data-model.md), [ADR-0004](0004-integration-surface-and-discovery.md), [ADR-0006](0006-original-proposal-context.md), [ADR-0008](0008-reminder-bridge-and-projection-surface.md)
 
 ## Context
 
@@ -123,7 +123,7 @@ Scope guard: the system never captures human-authored tasks, never models GTD pr
 
 Owner decisions recorded 2026-12-15: the inbox is private to the owner; calendar projection is immediate on add; there are no legal or retention constraints; decision history is kept forever. Completion of promoted items remains outside this system (see scope guard).
 
-- Should undated next actions stay in the inbox store until scheduled, or later project into Apple Reminders through a narrow bridge?
+- Resolved in direction (2026-12-18): the owner prefers reminders with due dates for action-by items and calendar entries only for confirmed events with a defined time and duration. [ADR-0008](0008-reminder-bridge-and-projection-surface.md) (Proposed) records the Reminders bridge and projection surface; undated items remain store-only until dated.
 
 ## Consequences
 
@@ -131,5 +131,5 @@ Owner decisions recorded 2026-12-15: the inbox is private to the owner; calendar
 - A single sync point adds a component to operate, but removes credentials and write logic from every workspace.
 - The skill plus program split is necessary: the skill makes the convention discoverable; the program enforces invariants.
 - The ADRs are accepted (2026-12-15); implementation may begin in this repository. The existing YAML ledger is superseded by ADR-0003, and the earlier Python prototype was removed.
-- The calendar adapter is recorded in ADR-0007; further ADRs may follow for state-machine details, reminder/Reminders integration, backup/restore drills, and encryption.
+- The calendar adapter is recorded in ADR-0007; the Reminders bridge and projection surface are proposed in ADR-0008; further ADRs may follow for state-machine details, backup/restore drills, and encryption.
 - GTD is a vocabulary and workflow influence, not an architecture or feature mandate; the non-goals and narrow scope remain in force.

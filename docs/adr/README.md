@@ -13,6 +13,7 @@ Status legend: **Proposed** means open for discussion; **Accepted** means the de
 | [0005](0005-projection-and-outbox.md) | Projection state, write ordering, and reconciliation | Accepted (2026-12-15) — store-first projection, `projections` table, `Quelle-ID` marker, report-only reconcile, removal only after decision stored |
 | [0006](0006-original-proposal-context.md) | Original proposal context and superseded choices | Historical record (2026-12-15) — current behavior is in README, operations, and ADR-0001–0005 and 0007 |
 | [0007](0007-calendar-adapter-and-home-assistant-role.md) | Calendar adapter and Home Assistant role | Accepted (2026-12-16) — direct iCloud CalDAV adapter with app-specific password; amended 2026-12-18: Home Assistant support removed from the codebase |
+| [0008](0008-reminder-bridge-and-projection-surface.md) | Reminders bridge and projection surface | Proposed (2026-12-18) — reminders with due dates for action-by items, calendar only for confirmed time-bound events; narrow macOS Reminders bridge via AppleScript first |
 
 ## Owner decisions recorded on 2026-12-14
 
@@ -33,16 +34,17 @@ Status legend: **Proposed** means open for discussion; **Accepted** means the de
 - **Storage and config (2026-12-15):** database `~/Library/Application Support/ai-inbox/inbox.sqlite` (`AI_INBOX_DB`), config `~/Library/Application Support/ai-inbox/config.toml` (`AI_INBOX_CONFIG`, `0600`), separate `0600` HA token file (optional after ADR-0007; the CalDAV password has its own `0600` file), and doctor output as defined in ADR-0003.
 - **Name (2026-12-15):** the new repository, tool, CLI, and global skill are named `ai-inbox`.
 - **Calendar adapter and skill packaging (2026-12-16):** ADR-0007 records the implemented direct iCloud CalDAV adapter and treats Home Assistant as optional read-only visibility; the global skill source lives in `skills/ai-inbox/SKILL.md` and installs with `npx skills add https://github.com/suhlig/ai-inbox --skill ai-inbox -g`.
+- **Projection surface (2026-12-18):** the owner's direction is reminders with due dates for action-by items and calendar entries for confirmed events with a defined time and duration. ADR-0008 proposes moving the projection surface to an unshared iCloud Reminders list **AI Inbox**, keeping the calendar for confirmed time-bound events; the current implementation still projects to the AI Inbox calendar until the bridge is implemented.
 - **Home Assistant removed (2026-12-18):** the owner no longer uses Home Assistant in this project. HA config fields (`ha_url`, `calendar_entity`), the `ha-token` file, the `probe_ha` connectivity check and its `doctor` output, `permissions.token`, and the HA test fixture were removed; see the ADR-0007 amendment. Mentions of HA in earlier ADRs are historical.
 
 ## How we will decide
 
-Each ADR starts as Proposed with options and a tentative recommendation. The owner reviews and comments, then the ADR is marked Accepted, Revised, or Rejected with a date and any conditions. Implementation begins only from accepted ADRs. ADR-0001 through ADR-0005 were accepted on 2026-12-15; ADR-0006 records the original proposal history; ADR-0007 records the implemented calendar adapter and the optional Home Assistant role on 2026-12-16. The remaining follow-up detail is the clarification-field audit detail (ADR-0003). Further ADRs may follow for state-machine rules, Reminders integration, and backup and restore drills.
+Each ADR starts as Proposed with options and a tentative recommendation. The owner reviews and comments, then the ADR is marked Accepted, Revised, or Rejected with a date and any conditions. Implementation begins only from accepted ADRs. ADR-0001 through ADR-0005 were accepted on 2026-12-15; ADR-0006 records the original proposal history; ADR-0007 records the implemented calendar adapter and the optional Home Assistant role on 2026-12-16; ADR-0008 proposes the Reminders bridge and projection surface on 2026-12-18. The remaining follow-up detail is the clarification-field audit detail (ADR-0003). Further ADRs may follow for state-machine rules and backup and restore drills.
 
 ## Context
 
 - The owner has multiple workspaces and does not want a mega workspace.
 - The iPhone and Mac iCloud calendars remain the single trusted calendar view; shared family calendars are curated by humans; external iCal feeds remain read-only.
-- AI-discovered items are staged in a separate AI Inbox calendar and promoted by a human during the weekly review (GTD-style triage).
+- AI-discovered items are staged in a separate AI Inbox surface (the calendar currently; the Reminders list proposed in ADR-0008) and promoted by a human during the weekly review (GTD-style triage).
 - The sync point is the only writer to the shared store and the AI Inbox calendar; a global skill makes the convention discoverable to agents in other workspaces.
 - A premature Python prototype was removed; ADR-0001 through ADR-0005 are accepted (2026-12-15), and implementation begins in the `ai-inbox` repository.

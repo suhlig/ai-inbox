@@ -3,7 +3,7 @@
 - **Status:** Accepted (2026-12-15; owner decisions: global skill, CLI with JSON as the first interface, MCP adapter later, first-class read-only `review` command, sync point only on the Mac, other workspaces call the CLI, only humans triage while AI may suggest, name `ai-inbox`, ADRs move to the `ai-inbox` repository; GTD-inspired review view and clarification fields included)
 - **Date:** 2026-12-14
 - **Deciders:** Steffen (owner)
-- **Related:** [ADR-0001](0001-purpose-scope-and-characteristics.md), [ADR-0002](0002-implementation-language-and-runtime.md), [ADR-0003](0003-persistence-and-data-model.md)
+- **Related:** [ADR-0001](0001-purpose-scope-and-characteristics.md), [ADR-0002](0002-implementation-language-and-runtime.md), [ADR-0003](0003-persistence-and-data-model.md), [ADR-0008](0008-reminder-bridge-and-projection-surface.md)
 
 ## Context
 
@@ -22,7 +22,7 @@ Owner decisions (2026-12-15): global skill; CLI with JSON first; MCP adapter lat
 - **Global skill (`ai-inbox`):** tells agents in any workspace that the shared inbox exists, when to use it, the exact commands or tools, source-key and privacy rules, the event contract, decision semantics, and failure behaviour. It states that the system is a narrow GTD-inspired inbox for AI-discovered items, not a general task or project tracker. It contains no credentials and no state.
 - **Sync point (program):** the only writer to the item/decision store and to the AI Inbox calendar. It validates input, enforces idempotency and state rules, manages SQLite transactions, talks directly to iCloud CalDAV (Home Assistant is optional and read-only; ADR-0007), and emits structured results and errors.
 - **Shared store:** the SQLite database from ADR-0003, living in a separate application data location. It is an implementation detail, not a public interface.
-- **AI Inbox calendar:** unshared iCloud calendar written by the sync point through its direct CalDAV adapter (ADR-0007); Home Assistant's CalDAV integration is optional and only for read visibility or digests.
+- **AI Inbox calendar:** unshared iCloud calendar written by the sync point through its direct CalDAV adapter (ADR-0007); Home Assistant's CalDAV integration is optional and only for read visibility or digests. [ADR-0008](0008-reminder-bridge-and-projection-surface.md) (Proposed) replaces this staging surface with an unshared iCloud Reminders list **AI Inbox** for action-by items and reserves the calendar for confirmed events with a defined time and duration.
 - **Human triage:** the human reviews items, promotes keepers into human calendars, and records decisions. The sync point must never write to shared family calendars or external feeds.
 - **Code repository:** a dedicated `ai-inbox` repository holds the program, schema, migrations, tests, documentation, and ADRs. Other workspaces consume the installed sync point and the global skill; they do not open the repository.
 
@@ -100,7 +100,7 @@ Creating an item in SQLite and creating an event in the calendar is a two-system
 
 Resolved 2026-12-15: global skill; CLI with JSON first; MCP adapter later; first-class read-only `review` command; sync point only on the Mac; other workspaces call the CLI; only humans triage while AI may suggest; the owner moves promoted events into human calendars and the agent records `promoted`; the name is `ai-inbox` and the ADRs move to the `ai-inbox` repository.
 
-- Should undated next actions stay in the store until scheduled, or later project into Apple Reminders through a narrow bridge?
+- Resolved in direction (2026-12-18): undated items stay in the store until dated; action-by items project into Apple Reminders through the narrow bridge proposed in [ADR-0008](0008-reminder-bridge-and-projection-surface.md), while the calendar is reserved for confirmed time-bound events.
 
 ## Consequences
 

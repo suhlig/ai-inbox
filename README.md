@@ -2,7 +2,9 @@
 
 AI Inbox is a small, local macOS sync point for AI-discovered reminders and follow-ups. Agents in separate workspaces report time-bound findings through the `ai-inbox` CLI; the sync point stores them in SQLite, projects dated items into a dedicated iCloud **AI Inbox** calendar, and remembers triage decisions so later scans do not recreate items.
 
-The core principle is **AI proposes, human promotes.** The AI Inbox calendar is a staging area, not a second trusted calendar.
+The core principle is **AI proposes, human promotes.** The AI Inbox is a staging area, not a second trusted calendar.
+
+**Projection surface direction (proposed in [ADR-0008](docs/adr/0008-reminder-bridge-and-projection-surface.md)):** action-by items should become reminders with due dates in an unshared iCloud Reminders list **AI Inbox**, while the calendar is reserved for confirmed events with a defined time and duration. The current implementation still projects to the AI Inbox calendar until the Reminders bridge is built.
 
 ## How it works
 
@@ -69,6 +71,8 @@ The skill source lives in `skills/ai-inbox/SKILL.md`, using the same `skills/<na
 ## Status
 
 Initial implementation exists (2026-12-16): Rust CLI, SQLite store, direct iCloud CalDAV projection adapter, review/reconcile, local backup/restore, and the global `ai-inbox` skill source in `skills/ai-inbox/SKILL.md`. Calendar setup remains owner-gated by the [setup checklist](docs/operations.md#setup-checklist); until iCloud CalDAV is configured, dated items are stored with an explicit pending projection.
+
+ADR-0008 (Proposed, 2026-12-18) records the owner's direction to project action-by items as reminders with due dates into an unshared iCloud Reminders list **AI Inbox** and to reserve the calendar for confirmed events with a defined time and duration. Until that bridge is implemented, the AI Inbox calendar remains the active projection surface; after migration it can be retired.
 
 ## Documentation
 

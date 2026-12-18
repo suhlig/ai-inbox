@@ -2,6 +2,10 @@
 
 Operational details for AI Inbox. The decisions are in the [ADRs](adr/README.md); the project overview is in the [README](../README.md). Historical context and superseded choices are in [ADR-0006](adr/0006-original-proposal-context.md).
 
+## Projection surface direction (ADR-0008, proposed)
+
+The owner's direction is to stage action-by items as **reminders with due dates** in an unshared iCloud Reminders list **AI Inbox**, and to use calendar entries only for confirmed events with a defined time and duration. [ADR-0008](adr/0008-reminder-bridge-and-projection-surface.md) records the proposed bridge and contract. The current implementation still projects to the AI Inbox calendar; the calendar layout and event contract below stay in force until the Reminders bridge is implemented, migrated, and reconciled.
+
 ## Calendar layout
 
 | Calendar | Home | AI writes? | Shared? | Contents |
@@ -14,6 +18,7 @@ Notes:
 
 - Create **AI Inbox** in iCloud Calendar with a distinct colour and **do not share it**.
 - Keep the existing human calendars unchanged.
+
 - External feeds stay subscribed in iCloud. Never mirror them into a writable calendar.
 - Deleting an inbox item is not a decision. Record `dismissed`, `deferred`, or `done` in the sync-point store before deleting.
 - Optional: leave AI Inbox unchecked/hidden on iPhone/Mac between reviews so the trusted view stays pristine.
@@ -43,6 +48,15 @@ Frist: 16.12.2026 (AGB-/PLV-Änderung)
 Aktion: Online-Banking → Benachrichtigungen → "Zu den AGB" → zustimmen → freigeben
 Erstellt durch KI am 13.12.2026 – bitte prüfen.
 ```
+
+## Reminders projection (proposed in ADR-0008)
+
+Once the bridge is implemented, the unshared iCloud Reminders list **AI Inbox** replaces the AI Inbox calendar as the staging projection for dated action items (`created` with `due_date`, and `deferred` or `waiting` with `recheck_after`).
+
+- **List setup:** the owner creates an unshared iCloud list named **AI Inbox** (configurable name, default `AI Inbox`). The sync point writes only to that list and never to human lists; the owner promotes keepers by moving them to a human list or creating a calendar event, and the agent records `promoted`.
+- **Reminder contract:** name `[AI][<Kategorie>] <Aktion> – <Quelle>`; body carries source, `Quelle-ID: <source_key>`, source date, deadline, action, optional confirmed `outcome`/`next_action`/`waiting_on`, and “Erstellt durch KI am … – bitte prüfen.”; due date is the action-by date or `recheck_after`, preferably as an all-day due date unless the source gives a real time.
+- **Bridge:** narrow macOS adapter via AppleScript/JXA `osascript` first (EventKit helper later if needed), using short bounded invocations, marker search in the reminder body for idempotency, and owner-granted Automation permission on first use. Undated items stay store-only until dated.
+- **Calendar sunset:** keep the AI Inbox calendar until the bridge is implemented and migrated. Before deleting it, project open items to Reminders, record decisions for obsolete events, run report-only `reconcile` until no managed events remain, and update `doctor`, config, and the skill. The owner deletes the calendar in iCloud once no sync-point projection references it; an optional short dormant/hidden period is fine.
 
 ## Decision memory and weekly behaviour
 
@@ -154,7 +168,9 @@ Moving or deleting an inbox event is visible to the sync point on the next recon
 - **Hard permission boundary:** create a second Apple ID for the agent. Share only **AI Inbox** with it read-write. Use that account's app-specific password for the sync point's CalDAV adapter. The sync point then physically cannot write to family calendars. This is the cleanest guardrail if the owner wants one.
 - **Dedupe and conflict awareness:** share the other calendars with the agent account **read-only**, so it can search for existing events before creating. Without this, expect occasional duplicates after promotion.
 - **Hide the inbox between reviews:** leave it unchecked on iPhone/Mac. The weekly review event reminds the owner to show it.
+
 - **iOS default alert:** set the global default alert for all-day events to 09:00 on the day. This affects all calendars, so decide with the owner.
+
 
 ## Backup and restore
 
