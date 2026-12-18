@@ -35,7 +35,7 @@ AI Inbox is not a task manager, project planner, or universal GTD tracker. GTD i
 | Language / runtime | Rust; macOS only for the first version |
 | Store | SQLite in WAL mode; separate application data directory; one item per `source_key` forever; append-only decisions; no direct database access |
 | Interface | Global `ai-inbox` skill plus CLI with JSON output first; thin MCP adapter later; sync point only on the Mac; other workspaces call the CLI |
-| Projection | Unshared iCloud Reminders list **AI Inbox**, written only by the sync point via an embedded Swift EventKit helper; all-day due dates, durable source link in the URL field, default Reminders notifications (ADR-0008) |
+| Projection | Unshared iCloud Reminders list **AI Inbox**, written only by the sync point via an embedded Swift EventKit helper; all-day due dates, durable source links in the URL field and body, default Reminders notifications (ADR-0008) |
 | Legacy calendar | The old **AI Inbox** calendar is migrated by `ai-inbox migrate` and retired after it is clean; direct iCloud CalDAV (ADR-0007) is retained only for that migration window |
 | Backup | Local `VACUUM INTO` snapshots via `ai-inbox backup` (verified, explicit-target restore) plus Time Machine; no application-level encryption or S3 upload |
 | Review | Weekly GTD-style review; owner decides, agent records confirmed decisions |
@@ -45,7 +45,7 @@ AI Inbox is not a task manager, project planner, or universal GTD tracker. GTD i
 The sync point is the Rust binary built from this repository:
 
 - `cargo build --release` produces `target/release/ai-inbox` (the build embeds the Swift EventKit helper); `cargo test` runs unit tests and CLI integration tests with temporary databases and a fake reminders helper, without calendars or network.
-- All commands emit JSON on stdout; failures emit `{"ok":false,"error":"..."}` on stderr and exit non-zero. Commands: `doctor` (alias `validate`), `check`, `add`, `list`, `review`, `decide`, `reconcile`, `migrate`, `backup`, `verify-backup`, `restore`, `version`.
+- All commands emit JSON on stdout; failures emit `{"ok":false,"error":"..."}` on stderr and exit non-zero. Commands: `doctor` (alias `validate`), `check`, `add`, `set-sources`, `list`, `review`, `decide`, `reconcile`, `migrate`, `backup`, `verify-backup`, `restore`, `version`.
 - Core modules: `model.rs` (domain, state semantics, reminder contract), `db.rs` and `store.rs` (SQLite schema/migrations, append-only decisions, projections), `projection.rs` (store-first projection and read-only reconcile), `reminders.rs` and `swift/AIInboxReminders.swift` (EventKit Reminders adapter), `calendar.rs` (legacy CalDAV adapter for migration), `backup.rs` (local snapshot/restore), `doctor.rs`, and `cli.rs`.
 - Configuration lives in `~/Library/Application Support/ai-inbox/config.toml` with `reminders_list_name` (default `AI Inbox`). Legacy `caldav_*` settings and the separate `caldav-password` file (`0600`) are used only during calendar migration and retirement. See `config.example.toml` and the [operations documentation](docs/operations.md).
 
@@ -68,7 +68,7 @@ The skill source lives in `skills/ai-inbox/SKILL.md`, using the same `skills/<na
 
 ## Status
 
-ADR-0008 is implemented (2026-12-18): the sync point uses a Swift EventKit helper to project open items into the unshared iCloud Reminders list **AI Inbox**, keeps real past due dates as all-day due dates, stores an optional durable `source_url` in the reminder URL field, and projects undated waiting/someday items without a due date. `ai-inbox migrate` moves existing open items from the legacy AI Inbox calendar to Reminders and removes migrated calendar events; the legacy calendar can be deleted once `reconcile` is clean. Schema version is 2 (adds `items.source_url`).
+ADR-0008 is implemented (2026-12-18): the sync point uses a Swift EventKit helper to project open items into the unshared iCloud Reminders list **AI Inbox**, keeps real past due dates as all-day due dates, stores durable `source_urls` (the first in the reminder URL field and all as `Quelle-Link:` lines in the body), and projects undated waiting/someday items without a due date. `ai-inbox migrate` moves existing open items from the legacy AI Inbox calendar to Reminders and removes migrated calendar events; the legacy calendar can be deleted once `reconcile` is clean. Schema version is 3 (adds `items.source_urls` as a JSON array and replaces `items.source_url`).
 
 Setup and the first Reminders access prompt remain owner-gated by the [setup checklist](docs/operations.md#setup-checklist); until the Reminders list is reachable, items are stored with an explicit pending projection.
 

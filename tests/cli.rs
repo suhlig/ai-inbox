@@ -174,11 +174,16 @@ fn capture_check_list_decide_flow_with_fake_reminders() {
         "2026-12-16",
         "--source-url",
         "file:///tmp/statement.pdf",
+        "--source-url",
+        "https://example.com/context",
     ]));
     assert_eq!(added["created"], true);
     assert_eq!(added["action"], "created");
     assert_eq!(added["item"]["state"], "created");
-    assert_eq!(added["item"]["source_url"], "file:///tmp/statement.pdf");
+    assert_eq!(
+        added["item"]["source_urls"],
+        serde_json::json!(["file:///tmp/statement.pdf", "https://example.com/context"])
+    );
     assert_eq!(added["projection_status"], "present");
     assert!(added["projection_error"].is_null());
     let reminders = read_fake_reminders(&dir);
@@ -187,6 +192,9 @@ fn capture_check_list_decide_flow_with_fake_reminders() {
         reminders["reminders"][0]["url"],
         "file:///tmp/statement.pdf"
     );
+    let body = reminders["reminders"][0]["body"].as_str().unwrap();
+    assert!(body.contains("Quelle-Link: file:///tmp/statement.pdf"));
+    assert!(body.contains("Quelle-Link: https://example.com/context"));
 
     // Idempotent add: no duplicate, same item id.
     let again = run_ok(cmd(&dir).args([
@@ -302,6 +310,28 @@ fn capture_check_list_decide_flow_with_fake_reminders() {
     ]));
     assert_eq!(decided["item"]["state"], "promoted");
     assert_eq!(decided["projection_status"], "absent");
+
+    // Promoted items keep accepting source-link backfills without re-projecting.
+    let linked = run_ok(cmd(&dir).args([
+        "set-sources",
+        "--source-key",
+        "consorsbank:doc:638",
+        "--source-url",
+        "file:///tmp/statement.pdf",
+        "--source-url",
+        "https://example.com/archive",
+    ]));
+    assert_eq!(linked["action"], "sources_updated");
+    assert_eq!(linked["item"]["state"], "promoted");
+    assert_eq!(
+        linked["item"]["source_urls"],
+        serde_json::json!(["file:///tmp/statement.pdf", "https://example.com/archive"])
+    );
+    assert_eq!(linked["projection_status"], "absent");
+    assert!(read_fake_reminders(&dir)["reminders"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 
     let conflict = run_err(cmd(&dir).args([
         "decide",
@@ -478,14 +508,14 @@ fn doctor_backup_verify_and_restore_roundtrip() {
 
     let doctor = run_ok(cmd(&dir).arg("doctor"));
     assert_eq!(doctor["ok"], true);
-    assert_eq!(doctor["schema_version"], 2);
+    assert_eq!(doctor["schema_version"], 3);
     assert_eq!(doctor["integrity_check"], "ok");
     assert_eq!(doctor["reminders"]["list_found"], true);
 
     let backup_path = dir.path().join("backup.sqlite");
     let backup = run_ok(cmd(&dir).args(["backup", "--to", backup_path.to_str().unwrap()]));
     assert_eq!(backup["integrity_check"], "ok");
-    assert_eq!(backup["schema_version"], 2);
+    assert_eq!(backup["schema_version"], 3);
 
     let verified =
         run_ok(cmd(&dir).args(["verify-backup", "--file", backup_path.to_str().unwrap()]));

@@ -7,7 +7,7 @@ This is the hands-on runbook for the owner. It covers what you do, what the agen
 - An unshared iCloud Reminders list called **AI Inbox**.
 - New items appear there automatically. Names look like `[AI][Finanzen] Aktion – Quelle`; the body carries the source, source date, deadline, action, and any clarification details.
 - Due dates are real action-by dates, even when they are in the past; Reminders shows overdue naturally. Undated waiting and someday items remain in the list without a due date.
-- When a source link was provided, it is stored in the reminder's URL field.
+- When source links were provided, the first opens from the reminder's URL field and every link is listed in the reminder body as `Quelle-Link: <url>`.
 - Your own Reminders lists and calendars are never written by the AI. The AI Inbox list is a staging area, not your trusted task list.
 
 ## Roles

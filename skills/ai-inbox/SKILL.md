@@ -51,11 +51,23 @@ ai-inbox add \
   --category "Finanzen" \
   --due-date "2026-12-16" \
   --source-url "file:///path/to/statement-638.pdf" \
+  --source-url "https://example.com/context" \
   --outcome "AGB-/PLV-Änderung akzeptiert" \
   --next-action "Online-Banking öffnen und zustimmen"
 ```
 
-`--source`, `--source-date`, and `--title` are required. `--title` is the action phrase used in the reminder name `[AI][<Kategorie>] <Aktion> – <Quelle>`; do not add the `[AI]` prefix yourself. `--due-date` is the action-by date and may be omitted for undated items; undated waiting and someday items appear in the AI Inbox list without a due date. `--source-url` is an optional durable source link (`file://`, `message://`, `https://`) placed in the Reminders URL field; no `ai-inbox://` links yet. `--outcome`, `--next-action`, and `--waiting-on` are optional AI proposals until the owner confirms them at triage. `--dry-run` shows what would happen without writing. `add` is idempotent by `source_key`; if the returned `projection_status` is pending or `projection_error` is non-null, the item is safely stored but the reminder projection is still pending. Reminder due dates are all-day and keep real past dates; Reminders shows overdue naturally.
+`--source`, `--source-date`, and `--title` are required. `--title` is the action phrase used in the reminder name `[AI][<Kategorie>] <Aktion> – <Quelle>`; do not add the `[AI]` prefix yourself. `--due-date` is the action-by date and may be omitted for undated items; undated waiting and someday items appear in the AI Inbox list without a due date. `--source-url` is an optional durable source link (`file://`, `message://`, `https://`) and may be repeated; the reminder URL field gets the first link and every link appears in the body as `Quelle-Link: <url>`; no `ai-inbox://` links yet. `--outcome`, `--next-action`, and `--waiting-on` are optional AI proposals until the owner confirms them at triage. `--dry-run` shows what would happen without writing. `add` is idempotent by `source_key`; if the returned `projection_status` is pending or `projection_error` is non-null, the item is safely stored but the reminder projection is still pending. Reminder due dates are all-day and keep real past dates; Reminders shows overdue naturally.
+
+### 2a. Update source links on an existing item
+
+```sh
+ai-inbox set-sources \
+  --source-key "consorsbank:doc:638" \
+  --source-url "file:///path/to/statement-638.pdf" \
+  --source-url "https://example.com/context"
+```
+
+`set-sources` replaces an item's durable source links; repeat `--source-url` for multiple links or use `--clear` to remove them. It works for promoted items too. Open items are re-projected so the reminder body and URL field update; promoted items stay promoted and their human reminder is never written by the sync point, so report the stored links to the owner if they want to add them to the human reminder manually.
 
 ### 3. Run the weekly review
 
@@ -97,7 +109,7 @@ Decision semantics:
 - `waiting` — waiting for another person or entity; optional `waiting_on`; with `recheck_after` it projects a follow-up on that date, and undated waiting items remain visible in the list without a due date.
 - `done` — completed during triage, including the two-minute rule.
 
-`promoted` is terminal for the AI Inbox; the CLI rejects further decisions on a promoted item.
+`promoted` is terminal for the AI Inbox; the CLI rejects further decisions on a promoted item. `set-sources` is the only metadata update allowed on promoted items.
 
 ### 5. Reconcile, migrate legacy calendar, and backup
 

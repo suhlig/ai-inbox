@@ -1,6 +1,6 @@
 # ADR-0008: Reminders bridge and projection surface
 
-- **Status:** Accepted (2026-12-18; owner decisions: EventKit/Swift bridge; retire the AI Inbox calendar after migrating open items; show undated waiting/someday items in the AI Inbox list; put a durable source link in the reminder URL field; keep the real past due date; all-day due date and let iOS/Reminders defaults handle notifications; custom URL handler deferred)
+- **Status:** Accepted (2026-12-18; owner decisions: EventKit/Swift bridge; retire the AI Inbox calendar after migrating open items; show undated waiting/someday items in the AI Inbox list; put a durable source link in the reminder URL field; keep the real past due date; all-day due date and let iOS/Reminders defaults handle notifications; custom URL handler deferred). Amended (2026-12-18): an item may carry multiple durable source links; the reminder URL field holds the first and all links appear in the body as `Quelle-Link:` lines.
 - **Date:** 2026-12-18
 - **Deciders:** Steffen (owner)
 - **Related:** [ADR-0001](0001-purpose-scope-and-characteristics.md), [ADR-0003](0003-persistence-and-data-model.md), [ADR-0004](0004-integration-surface-and-discovery.md), [ADR-0005](0005-projection-and-outbox.md), [ADR-0007](0007-calendar-adapter-and-home-assistant-role.md)
@@ -30,7 +30,7 @@ The SQLite store remains the source of truth (ADR-0003, ADR-0005). This ADR chan
    - **Name:** `[AI][<Kategorie>] <Aktion> – <Quelle>` (same as the current event title).
    - **Body/notes:** source, `Quelle-ID: <source_key>`, source date, deadline, action, optional confirmed `outcome`, `next_action`, and `waiting_on`, and "Erstellt durch KI am … – bitte prüfen."
    - **Due date:** the real action-by date, or `recheck_after` for a tickler or follow-up, even when it is in the past; reminders show overdue naturally, so there is no `[überfällig]` rewrite or move to today. Use an all-day due date and let iOS/Reminders defaults handle notifications; no custom reminder-time alarms.
-   - **URL:** put the durable source link in the reminder URL field when one exists (for example `file://`, `message://`, or `https://`); no custom `ai-inbox://` link yet.
+   - **URL and body links:** put the first durable source link in the reminder URL field when one exists (for example `file://`, `message://`, or `https://`) and list every source link in the body as `Quelle-Link: <url>`; no custom `ai-inbox://` link yet.
    - **List:** the unshared iCloud list **AI Inbox** (config key `reminders_list_name`, default `AI Inbox`); never write to human lists.
    - **Privacy:** no IBANs, account numbers, or amounts in names; they appear on lock screens and widgets.
 5. **Bridge: narrow macOS EventKit helper in Swift.** An EventKit helper compiled with the sync point binary and invoked as a short-lived process using JSON on stdin/stdout replaces the AppleScript-first idea, because AppleScript does not expose a reminder URL while EventKit provides `EKReminder.url`. Requirements:
@@ -38,7 +38,7 @@ The SQLite store remains the source of truth (ADR-0003, ADR-0005). This ADR chan
    - Create, update, and delete only reminders in the configured **AI Inbox** list; never other lists.
    - `doctor` checks that the configured list exists and that the bridge can enumerate it; `reconcile` remains report-only.
    - The owner grants macOS full Reminders access for the sync point the first time the helper runs.
-6. **Source links and URL handler:** the owner chose a durable source link in the reminder URL field; a custom `ai-inbox://` scheme handler is deferred. Source links work with existing OS handlers (`file://`, `message://`, `https://`); a future handler would likely be a small Swift app bundle registering the scheme (possibly combined with the EventKit helper), a local read-only view, or a `shortcuts://run-shortcut` indirection. On iPhone, a custom scheme requires an installed iOS handler; the store lives on the Mac.
+6. **Source links and URL handler:** the owner chose one or more durable source links; the first goes in the reminder URL field and all are listed in the body; a custom `ai-inbox://` scheme handler is deferred. Source links work with existing OS handlers (`file://`, `message://`, `https://`); a future handler would likely be a small Swift app bundle registering the scheme (possibly combined with the EventKit helper), a local read-only view, or a `shortcuts://run-shortcut` indirection. On iPhone, a custom scheme requires an installed iOS handler; the store lives on the Mac.
 
 ## Deferred questions
 
@@ -47,7 +47,7 @@ The SQLite store remains the source of truth (ADR-0003, ADR-0005). This ADR chan
 
 ## Consequences
 
-- Implementation adds a Swift EventKit helper and a Reminders adapter, changes projection mapping and hash, adds an optional durable `source_url` item field, updates `doctor`, `reconcile`, tests, config example, operations documentation, and the global skill, and adds an explicit calendar-to-Reminders migration path.
+- Implementation adds a Swift EventKit helper and a Reminders adapter, changes projection mapping and hash, adds a durable `source_urls` item list (schema v3, replacing `source_url`), updates `doctor`, `reconcile`, tests, config example, operations documentation, and the global skill, and adds an explicit calendar-to-Reminders migration path.
 - Existing pending or current AI Inbox calendar projections are migrated to Reminders; no calendar event may be deleted by hand without a stored decision (ADR-0005). The calendar adapter and CalDAV configuration stay only through the migration window and can be retired after the AI Inbox calendar is deleted.
 - Once implemented, the skill must forbid direct Reminders writes outside the sync point, just as it forbids direct calendar writes now.
 - Home Assistant support is removed from the project (ADR-0007 amendment), so the AI Inbox calendar no longer has an optional HA read-only consumer.

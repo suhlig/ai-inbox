@@ -13,14 +13,14 @@ use crate::db::{open_and_migrate, schema_version};
 use crate::error::{Error, Result};
 use crate::model::{
     check_action, desired_action_date, desired_state_for, parse_date, today_local,
-    validate_opt_text, validate_text, Actor, CheckAction, Clarification, DecisionKind, ItemView,
-    NewItemInput, ProjectedState, PROJECTION_TARGET_ID,
+    validate_opt_text, validate_source_urls, validate_text, Actor, CheckAction, Clarification,
+    DecisionKind, ItemView, NewItemInput, ProjectedState, PROJECTION_TARGET_ID,
 };
 use crate::projection::{self, ProjectOutcome};
 use crate::reminders::EventKitReminders;
 use crate::store::{
     append_decision, decisions_for_item, insert_capture, list_views, load_view_by_id,
-    load_view_by_source_key, DecideInput,
+    load_view_by_source_key, update_source_urls, DecideInput,
 };
 
 #[derive(Debug, Parser)]
@@ -69,8 +69,22 @@ enum Command {
         next_action: Option<String>,
         #[arg(long)]
         waiting_on: Option<String>,
+        /// Durable source link; repeat for multiple links.
+        #[arg(long = "source-url", value_name = "URL")]
+        source_urls: Vec<String>,
         #[arg(long)]
-        source_url: Option<String>,
+        dry_run: bool,
+    },
+    /// Replace an item's durable source links (allowed for promoted items too).
+    SetSources {
+        #[arg(long)]
+        source_key: String,
+        /// Durable source link; repeat for multiple links.
+        #[arg(long = "source-url", value_name = "URL")]
+        source_urls: Vec<String>,
+        /// Remove all source links from the item.
+        #[arg(long)]
+        clear: bool,
         #[arg(long)]
         dry_run: bool,
     },
@@ -239,7 +253,7 @@ fn execute(cli: Cli) -> Result<(Value, bool)> {
             outcome,
             next_action,
             waiting_on,
-            source_url,
+            source_urls,
             dry_run,
         } => {
             let input = NewItemInput {
@@ -252,12 +266,40 @@ fn execute(cli: Cli) -> Result<(Value, bool)> {
                 outcome,
                 next_action,
                 waiting_on,
-                source_url,
+                source_urls,
             }
             .validate()?;
             let mut conn = open_and_migrate(&config.db_path)?;
             Ok((
                 cmd_add(&mut conn, &config, input, today, now, dry_run)?,
+                true,
+            ))
+        }
+        Command::SetSources {
+            source_key,
+            source_urls,
+            clear,
+            dry_run,
+        } => {
+            let key = crate::model::validate_source_key(&source_key)?;
+            if clear && !source_urls.is_empty() {
+                return Err(Error::Validation(
+                    "--clear cannot be combined with --source-url".into(),
+                ));
+            }
+            if !clear && source_urls.is_empty() {
+                return Err(Error::Validation(
+                    "provide at least one --source-url or use --clear".into(),
+                ));
+            }
+            let urls = if clear {
+                Vec::new()
+            } else {
+                validate_source_urls(source_urls)?
+            };
+            let mut conn = open_and_migrate(&config.db_path)?;
+            Ok((
+                cmd_set_sources(&mut conn, &config, &key, &urls, today, now, dry_run)?,
                 true,
             ))
         }
@@ -561,6 +603,46 @@ fn cmd_add(
         "item": view,
         "projection_status": outcome.status,
         "projection_error": outcome.error,
+    }))
+}
+
+fn cmd_set_sources(
+    conn: &mut Connection,
+    config: &Config,
+    source_key: &str,
+    source_urls: &[String],
+    today: NaiveDate,
+    now: chrono::DateTime<Utc>,
+    dry_run: bool,
+) -> Result<Value> {
+    let view = load_view_by_source_key(conn, source_key)?
+        .ok_or_else(|| Error::NotFound(format!("no item for source_key {source_key:?}")))?;
+    if dry_run {
+        let mut planned_item = view.item.clone();
+        planned_item.source_urls = source_urls.to_vec();
+        return Ok(json!({
+            "dry_run": true,
+            "action": "set-sources",
+            "item": planned_item,
+            "source_urls": source_urls,
+        }));
+    }
+    update_source_urls(conn, view.item.id, source_urls, now)?;
+    let desired = desired_state_for(&view.item, &view.current_decision);
+    let outcome = if desired == crate::model::DesiredState::Present {
+        Some(run_projection(conn, config, view.item.id, today, now)?)
+    } else {
+        None
+    };
+    let updated = load_view_by_id(conn, view.item.id)?.unwrap();
+    let (status, error) = projection_status(&updated, outcome.as_ref());
+    Ok(json!({
+        "dry_run": false,
+        "action": "sources_updated",
+        "item": updated,
+        "source_urls": source_urls,
+        "projection_status": status,
+        "projection_error": error,
     }))
 }
 

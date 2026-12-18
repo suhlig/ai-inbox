@@ -738,7 +738,7 @@ mod tests {
             outcome: None,
             next_action: None,
             waiting_on: None,
-            source_url: None,
+            source_urls: Vec::new(),
         }
     }
 

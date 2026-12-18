@@ -105,31 +105,46 @@ pub fn validate_opt_text(
 }
 
 pub fn validate_opt_url(value: Option<String>) -> Result<Option<String>> {
-    let Some(raw) = value else {
-        return Ok(None);
-    };
+    match value {
+        Some(raw) => Ok(Some(validate_url(&raw)?)),
+        None => Ok(None),
+    }
+}
+
+pub fn validate_url(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Ok(None);
+        return Err(Error::Validation("source URL must not be empty".into()));
     }
     if trimmed.len() > 2048 {
         return Err(Error::Validation(
-            "source_url must be at most 2048 characters".into(),
+            "source URL must be at most 2048 characters".into(),
         ));
     }
     if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(Error::Validation(
-            "source_url must not contain whitespace or control characters".into(),
+            "source URL must not contain whitespace or control characters".into(),
         ));
     }
     let parsed = url::Url::parse(trimmed)
-        .map_err(|err| Error::Validation(format!("source_url is not a valid URL: {err}")))?;
+        .map_err(|err| Error::Validation(format!("source URL is not a valid URL: {err}")))?;
     if parsed.scheme().is_empty() {
         return Err(Error::Validation(
-            "source_url must include a URL scheme".into(),
+            "source URL must include a URL scheme".into(),
         ));
     }
-    Ok(Some(trimmed.to_string()))
+    Ok(trimmed.to_string())
+}
+
+pub fn validate_source_urls(urls: Vec<String>) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in urls {
+        let url = validate_url(&raw)?;
+        if !out.contains(&url) {
+            out.push(url);
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
@@ -281,7 +296,7 @@ pub struct Item {
     pub outcome: Option<String>,
     pub next_action: Option<String>,
     pub waiting_on: Option<String>,
-    pub source_url: Option<String>,
+    pub source_urls: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -341,7 +356,7 @@ pub struct NewItemInput {
     pub outcome: Option<String>,
     pub next_action: Option<String>,
     pub waiting_on: Option<String>,
-    pub source_url: Option<String>,
+    pub source_urls: Vec<String>,
 }
 
 impl NewItemInput {
@@ -356,7 +371,7 @@ impl NewItemInput {
             outcome: validate_opt_text("outcome", self.outcome, 2000)?,
             next_action: validate_opt_text("next_action", self.next_action, 2000)?,
             waiting_on: validate_opt_text("waiting_on", self.waiting_on, 200)?,
-            source_url: validate_opt_url(self.source_url)?,
+            source_urls: validate_source_urls(self.source_urls)?,
         })
     }
 }
@@ -430,6 +445,9 @@ pub fn build_reminder_spec(item: &Item, decision: &Decision) -> Option<ReminderS
         format!("Quelle-ID: {}", item.source_key),
         format!("Quelle-Datum: {}", format_date_de(item.source_date)),
     ];
+    for url in &item.source_urls {
+        lines.push(format!("Quelle-Link: {url}"));
+    }
     if let Some(date) = action_date {
         lines.push(format!("Frist: {}", format_date_de(date)));
     }
@@ -463,7 +481,7 @@ pub fn build_reminder_spec(item: &Item, decision: &Decision) -> Option<ReminderS
         name,
         body: lines.join("\n"),
         due_date: action_date,
-        url: item.source_url.clone(),
+        url: item.source_urls.first().cloned(),
     })
 }
 
@@ -516,13 +534,16 @@ pub fn build_event_spec(item: &Item, decision: &Decision, today: NaiveDate) -> O
         format!("Quelle: {}", item.source),
         format!("Quelle-ID: {}", item.source_key),
         format!("Quelle-Datum: {}", format_date_de(item.source_date)),
-        format!(
-            "Frist: {}{}",
-            format_date_de(action_date),
-            if overdue { " (überfällig)" } else { "" }
-        ),
-        format!("Aktion: {}", item.title),
     ];
+    for url in &item.source_urls {
+        lines.push(format!("Quelle-Link: {url}"));
+    }
+    lines.push(format!(
+        "Frist: {}{}",
+        format_date_de(action_date),
+        if overdue { " (überfällig)" } else { "" }
+    ));
+    lines.push(format!("Aktion: {}", item.title));
     if let Some(outcome) = &item.outcome {
         lines.push(format!("Ergebnis: {outcome}"));
     }
@@ -630,7 +651,10 @@ mod tests {
             outcome: None,
             next_action: None,
             waiting_on: None,
-            source_url: Some("file:///tmp/statement.pdf".into()),
+            source_urls: vec![
+                "file:///tmp/statement.pdf".into(),
+                "https://example.com/context".into(),
+            ],
             created_at: ts("2026-12-13T10:00:00Z"),
             updated_at: ts("2026-12-13T10:00:00Z"),
         }
@@ -684,6 +708,10 @@ mod tests {
         assert_eq!(spec.due_date, Some(date("2026-12-16")));
         assert_eq!(spec.url.as_deref(), Some("file:///tmp/statement.pdf"));
         assert!(spec.body.contains("Quelle-ID: consorsbank:doc:638"));
+        assert!(spec.body.contains("Quelle-Link: file:///tmp/statement.pdf"));
+        assert!(spec
+            .body
+            .contains("Quelle-Link: https://example.com/context"));
         assert!(spec.body.contains("bitte prüfen"));
         assert!(spec.body.contains("Quelle-Datum: 15.10.2026"));
         assert_eq!(
@@ -717,6 +745,9 @@ mod tests {
         assert_eq!(spec.start_date, date("2026-12-16"));
         assert_eq!(spec.end_date, date("2026-12-17"));
         assert!(spec.description.contains("Quelle-ID: consorsbank:doc:638"));
+        assert!(spec
+            .description
+            .contains("Quelle-Link: file:///tmp/statement.pdf"));
         assert!(spec.description.contains("bitte prüfen"));
         assert!(spec.description.contains("Quelle-Datum: 15.10.2026"));
         assert_eq!(
@@ -769,5 +800,13 @@ mod tests {
         assert!(validate_opt_url(Some("not a url".into())).is_err());
         assert!(validate_opt_url(Some("/relative".into())).is_err());
         assert!(validate_opt_url(Some("file:///tmp/x.pdf".into())).is_ok());
+        let urls = validate_source_urls(vec![
+            "file:///tmp/x.pdf".into(),
+            "file:///tmp/x.pdf".into(),
+            "https://example.com/y".into(),
+        ])
+        .unwrap();
+        assert_eq!(urls, vec!["file:///tmp/x.pdf", "https://example.com/y"]);
+        assert!(validate_source_urls(vec!["not a url".into()]).is_err());
     }
 }

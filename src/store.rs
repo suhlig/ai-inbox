@@ -8,7 +8,7 @@ use crate::model::{
     ProjectedState, Projection,
 };
 
-const ITEM_COLUMNS: &str = "id, source_key, source, source_date, title, category, due_date, outcome, next_action, waiting_on, created_at, updated_at, source_url";
+const ITEM_COLUMNS: &str = "id, source_key, source, source_date, title, category, due_date, outcome, next_action, waiting_on, created_at, updated_at, source_urls";
 const DECISION_COLUMNS: &str =
     "id, item_id, decision, decided_at, actor, reason, recheck_after, event_uid, calendar_id";
 const PROJECTION_COLUMNS: &str =
@@ -19,6 +19,8 @@ fn item_from_row(row: &Row<'_>) -> Result<Item> {
     let due_date: Option<String> = row.get(6)?;
     let created_at: String = row.get(10)?;
     let updated_at: String = row.get(11)?;
+    let source_urls_raw: String = row.get(12)?;
+    let source_urls: Vec<String> = serde_json::from_str(&source_urls_raw)?;
     Ok(Item {
         id: row.get(0)?,
         source_key: row.get(1)?,
@@ -33,7 +35,7 @@ fn item_from_row(row: &Row<'_>) -> Result<Item> {
         outcome: row.get(7)?,
         next_action: row.get(8)?,
         waiting_on: row.get(9)?,
-        source_url: row.get(12)?,
+        source_urls,
         created_at: parse_ts(&created_at)?,
         updated_at: parse_ts(&updated_at)?,
     })
@@ -198,8 +200,9 @@ pub fn insert_capture(
 ) -> Result<CaptureOutcome> {
     let tx = conn.transaction()?;
     let now_s = format_ts(now);
+    let source_urls = serde_json::to_string(&input.source_urls)?;
     tx.execute(
-        "INSERT INTO items (source_key, source, source_date, title, category, due_date, outcome, next_action, waiting_on, created_at, updated_at, source_url)
+        "INSERT INTO items (source_key, source, source_date, title, category, due_date, outcome, next_action, waiting_on, created_at, updated_at, source_urls)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             input.source_key,
@@ -213,7 +216,7 @@ pub fn insert_capture(
             input.waiting_on,
             now_s,
             now_s,
-            input.source_url,
+            source_urls,
         ],
     )?;
     let item_id = tx.last_insert_rowid();
@@ -234,7 +237,7 @@ pub fn insert_capture(
         outcome: input.outcome.clone(),
         next_action: input.next_action.clone(),
         waiting_on: input.waiting_on.clone(),
-        source_url: input.source_url.clone(),
+        source_urls: input.source_urls.clone(),
         created_at: now,
         updated_at: now,
     };
@@ -406,6 +409,39 @@ pub fn clear_lease(conn: &Connection, item_id: i64, now: DateTime<Utc>) -> Resul
     Ok(())
 }
 
+/// Replace an item's durable source links. Open items are marked pending so the
+/// next projection pass refreshes the reminder body and URL field; terminal
+/// items keep their store metadata without re-projecting.
+pub fn update_source_urls(
+    conn: &mut Connection,
+    item_id: i64,
+    source_urls: &[String],
+    now: DateTime<Utc>,
+) -> Result<Item> {
+    let tx = conn.transaction()?;
+    let now_s = format_ts(now);
+    let encoded = serde_json::to_string(source_urls)?;
+    let changed = tx.execute(
+        "UPDATE items SET source_urls = ?1, updated_at = ?2 WHERE id = ?3",
+        params![encoded, now_s, item_id],
+    )?;
+    if changed == 0 {
+        return Err(Error::NotFound(format!("item {item_id} not found")));
+    }
+    tx.execute(
+        "UPDATE projections SET projected_state = 'pending', updated_at = ?1
+         WHERE item_id = ?2 AND desired_state = 'present'",
+        params![now_s, item_id],
+    )?;
+    let sql = format!("SELECT {ITEM_COLUMNS} FROM items WHERE id = ?1");
+    let item = tx
+        .query_row(&sql, params![item_id], |row| Ok(item_from_row(row)))
+        .optional()?
+        .ok_or_else(|| Error::NotFound(format!("item {item_id} not found")))??;
+    tx.commit()?;
+    Ok(item)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -434,7 +470,7 @@ mod tests {
             outcome: None,
             next_action: None,
             waiting_on: None,
-            source_url: None,
+            source_urls: Vec::new(),
         }
     }
 
@@ -537,7 +573,7 @@ mod tests {
     #[test]
     fn schema_has_expected_version_and_integrity() {
         let (_dir, conn) = db();
-        assert_eq!(crate::db::schema_version(&conn).unwrap(), 2);
+        assert_eq!(crate::db::schema_version(&conn).unwrap(), 3);
         assert_eq!(crate::db::integrity_check(&conn).unwrap(), "ok");
     }
 }
