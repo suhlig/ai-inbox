@@ -206,6 +206,7 @@ mod tests {
             outcome: None,
             next_action: None,
             waiting_on: None,
+            source_url: None,
         };
         insert_capture(
             &mut conn,

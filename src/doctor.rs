@@ -7,6 +7,7 @@ use crate::calendar::probe_caldav;
 use crate::config::Config;
 use crate::db::{integrity_check, open_and_migrate, schema_version};
 use crate::error::Result;
+use crate::reminders::probe_reminders;
 
 pub fn run(config: &Config) -> Result<(Value, bool)> {
     let config_exists = config.config_path.exists();
@@ -21,6 +22,13 @@ pub fn run(config: &Config) -> Result<(Value, bool)> {
         warnings.push(format!("database integrity check failed: {integrity}"));
     }
 
+    let reminders = probe_reminders(config);
+    if !reminders.configured || !reminders.reachable || !reminders.list_found {
+        if let Some(err) = &reminders.error {
+            warnings.push(format!("Reminders: {err}"));
+        }
+    }
+
     let caldav = probe_caldav(config);
     if !caldav.url.is_empty() && (!caldav.configured || !caldav.reachable || !caldav.calendar_found)
     {
@@ -31,9 +39,10 @@ pub fn run(config: &Config) -> Result<(Value, bool)> {
 
     let backups = backup_summary(&config.backups_dir());
 
+    let reminders_ok = reminders.configured && reminders.reachable && reminders.list_found;
     let caldav_ok =
         caldav.url.is_empty() || (caldav.configured && caldav.reachable && caldav.calendar_found);
-    let ok = integrity == "ok" && caldav_ok;
+    let ok = integrity == "ok" && reminders_ok && caldav_ok;
 
     let report = json!({
         "ok": ok,
@@ -45,6 +54,7 @@ pub fn run(config: &Config) -> Result<(Value, bool)> {
         "schema_version": version,
         "integrity_check": integrity,
         "permissions": permissions,
+        "reminders": reminders,
         "caldav": caldav,
         "backups": backups,
         "warnings": warnings,

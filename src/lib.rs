@@ -7,4 +7,5 @@ pub mod doctor;
 pub mod error;
 pub mod model;
 pub mod projection;
+pub mod reminders;
 pub mod store;

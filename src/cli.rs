@@ -8,15 +8,16 @@ use serde_json::{json, Value};
 
 use crate::backup::{self, default_backup_path, verify_file};
 use crate::calendar::CalDavCalendar;
-use crate::config::{Config, CALENDAR_ID};
+use crate::config::Config;
 use crate::db::{open_and_migrate, schema_version};
 use crate::error::{Error, Result};
 use crate::model::{
     check_action, desired_action_date, desired_state_for, parse_date, today_local,
     validate_opt_text, validate_text, Actor, CheckAction, Clarification, DecisionKind, ItemView,
-    NewItemInput, ProjectedState,
+    NewItemInput, ProjectedState, PROJECTION_TARGET_ID,
 };
 use crate::projection::{self, ProjectOutcome};
+use crate::reminders::EventKitReminders;
 use crate::store::{
     append_decision, decisions_for_item, insert_capture, list_views, load_view_by_id,
     load_view_by_source_key, DecideInput,
@@ -69,6 +70,8 @@ enum Command {
         #[arg(long)]
         waiting_on: Option<String>,
         #[arg(long)]
+        source_url: Option<String>,
+        #[arg(long)]
         dry_run: bool,
     },
     /// List current items with optional filters.
@@ -119,6 +122,8 @@ enum Command {
     },
     /// Report missing, stale, duplicate, orphaned, and unknown projections (read-only).
     Reconcile,
+    /// Migrate items from the AI Inbox calendar to Reminders and remove migrated events.
+    Migrate,
     /// Take a verified local SQLite backup with VACUUM INTO.
     Backup {
         #[arg(long)]
@@ -234,6 +239,7 @@ fn execute(cli: Cli) -> Result<(Value, bool)> {
             outcome,
             next_action,
             waiting_on,
+            source_url,
             dry_run,
         } => {
             let input = NewItemInput {
@@ -246,6 +252,7 @@ fn execute(cli: Cli) -> Result<(Value, bool)> {
                 outcome,
                 next_action,
                 waiting_on,
+                source_url,
             }
             .validate()?;
             let mut conn = open_and_migrate(&config.db_path)?;
@@ -323,6 +330,10 @@ fn execute(cli: Cli) -> Result<(Value, bool)> {
             let conn = open_and_migrate(&config.db_path)?;
             Ok((cmd_reconcile(&conn, &config, today)?, true))
         }
+        Command::Migrate => {
+            let mut conn = open_and_migrate(&config.db_path)?;
+            Ok((cmd_migrate(&mut conn, &config, today, now)?, true))
+        }
         Command::Backup { to } => {
             let conn = open_and_migrate(&config.db_path)?;
             let target = to.unwrap_or_else(|| default_backup_path(&config.backups_dir(), now));
@@ -396,8 +407,10 @@ fn run_projection(
     today: NaiveDate,
     now: chrono::DateTime<Utc>,
 ) -> Result<ProjectOutcome> {
-    match CalDavCalendar::from_config(config) {
-        Ok(calendar) => projection::project_item(conn, Some(&calendar), None, item_id, today, now),
+    match EventKitReminders::from_config(config) {
+        Ok(reminders) => {
+            projection::project_item(conn, Some(&reminders), None, item_id, today, now)
+        }
         Err(setup_error) => {
             projection::project_item(conn, None, Some(&setup_error), item_id, today, now)
         }
@@ -462,7 +475,7 @@ fn cmd_add(
                     "created": false,
                     "item": view,
                     "projection_status": status,
-                    "calendar_error": error,
+                    "projection_error": error,
                 }));
             }
             DecisionKind::Promoted | DecisionKind::Dismissed | DecisionKind::Done => {
@@ -496,7 +509,7 @@ fn cmd_add(
                         existing.item.id,
                         &decision_input,
                         new_due,
-                        CALENDAR_ID,
+                        PROJECTION_TARGET_ID,
                         now,
                     )?;
                     let outcome = run_projection(conn, config, existing.item.id, today, now)?;
@@ -508,7 +521,7 @@ fn cmd_add(
                         "resurfaced": true,
                         "item": view,
                         "projection_status": outcome.status,
-                        "calendar_error": outcome.error,
+                        "projection_error": outcome.error,
                     }));
                 }
                 return Ok(json!({
@@ -536,7 +549,7 @@ fn cmd_add(
         &input,
         Actor::Agent,
         "captured via add",
-        CALENDAR_ID,
+        PROJECTION_TARGET_ID,
         now,
     )?;
     let outcome = run_projection(conn, config, captured.item_id, today, now)?;
@@ -547,7 +560,7 @@ fn cmd_add(
         "created": true,
         "item": view,
         "projection_status": outcome.status,
-        "calendar_error": outcome.error,
+        "projection_error": outcome.error,
     }))
 }
 
@@ -598,7 +611,7 @@ fn cmd_decide(
             "desired_state": desired.as_str(),
         }));
     }
-    append_decision(conn, view.item.id, input, None, CALENDAR_ID, now)?;
+    append_decision(conn, view.item.id, input, None, PROJECTION_TARGET_ID, now)?;
     let outcome = run_projection(conn, config, view.item.id, today, now)?;
     let updated = load_view_by_id(conn, view.item.id)?.unwrap();
     Ok(json!({
@@ -607,7 +620,7 @@ fn cmd_decide(
         "item": updated,
         "desired_state": updated.projection.as_ref().map(|p| p.desired_state.as_str()),
         "projection_status": outcome.status,
-        "calendar_error": outcome.error,
+        "projection_error": outcome.error,
     }))
 }
 
@@ -791,13 +804,14 @@ fn cmd_review(conn: &Connection, config: &Config, today: NaiveDate) -> Result<Va
         }
     }
 
-    let (calendar_checked, calendar_error, orphaned) = match CalDavCalendar::from_config(config) {
-        Ok(calendar) => match projection::scan(&calendar, &views, today) {
-            Ok(report) => (true, None, serde_json::to_value(report.orphaned)?),
-            Err(err) => (false, Some(err.to_string()), json!([])),
-        },
-        Err(err) => (false, Some(err), json!([])),
-    };
+    let (reminders_checked, reminders_error, orphaned) =
+        match EventKitReminders::from_config(config) {
+            Ok(reminders) => match projection::scan(&reminders, &views, today) {
+                Ok(report) => (true, None, serde_json::to_value(report.orphaned)?),
+                Err(err) => (false, Some(err.to_string()), json!([])),
+            },
+            Err(err) => (false, Some(err), json!([])),
+        };
 
     let orphaned_len = orphaned.as_array().map(|a| a.len()).unwrap_or(0);
     let counts = json!({
@@ -829,18 +843,31 @@ fn cmd_review(conn: &Connection, config: &Config, today: NaiveDate) -> Result<Va
         "counts": counts,
         "aging": aging,
         "projection_issues": projection_issues,
-        "calendar_checked": calendar_checked,
-        "calendar_error": calendar_error,
+        "reminders_checked": reminders_checked,
+        "reminders_error": reminders_error,
     }))
 }
 
-fn cmd_reconcile(conn: &Connection, config: &Config, today: NaiveDate) -> Result<Value> {
+fn cmd_migrate(
+    conn: &mut Connection,
+    config: &Config,
+    today: NaiveDate,
+    now: chrono::DateTime<Utc>,
+) -> Result<Value> {
+    let reminders = EventKitReminders::from_config(config).map_err(Error::Reminders)?;
     let calendar = CalDavCalendar::from_config(config).map_err(Error::Calendar)?;
+    let outcome = projection::migrate_from_calendar(conn, &reminders, &calendar, today, now)?;
+    Ok(serde_json::to_value(outcome)?)
+}
+
+fn cmd_reconcile(conn: &Connection, config: &Config, today: NaiveDate) -> Result<Value> {
+    let reminders = EventKitReminders::from_config(config).map_err(Error::Reminders)?;
     let views = list_views(conn)?;
-    let report = projection::scan(&calendar, &views, today)?;
+    let report = projection::scan(&reminders, &views, today)?;
     let mut value = serde_json::to_value(report)?;
     if let Some(object) = value.as_object_mut() {
-        object.insert("calendar_id".into(), json!(CALENDAR_ID));
+        object.insert("reminders_list".into(), json!(config.reminders_list_name));
+        object.insert("target_id".into(), json!(PROJECTION_TARGET_ID));
         object.insert("date".into(), json!(today));
     }
     Ok(value)

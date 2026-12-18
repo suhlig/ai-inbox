@@ -16,6 +16,8 @@ pub enum Error {
     Conflict(String),
     #[error("calendar error: {0}")]
     Calendar(String),
+    #[error("reminders error: {0}")]
+    Reminders(String),
     #[error("backup error: {0}")]
     Backup(String),
     #[error("HTTP error: {0}")]

@@ -1,16 +1,19 @@
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Days, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{params, Connection};
 use serde::Serialize;
 
 use crate::calendar::{CalendarClient, RemoteEvent};
 use crate::error::{Error, Result};
 use crate::model::{
-    build_event_spec, desired_action_date, desired_state_for, format_ts, Decision, DesiredState,
-    EventSpec, Item, ItemView, ProjectedState, Projection,
+    build_reminder_spec, desired_action_date, desired_state_for, format_ts, DesiredState, Item,
+    ItemView, ProjectedState, Projection, ReminderSpec, PROJECTION_TARGET_ID,
 };
-use crate::store::{get_projection, load_view_by_id, update_projection, ProjectionUpdate};
+use crate::reminders::{RemindersClient, RemoteReminder};
+use crate::store::{
+    get_projection, list_views, load_view_by_id, update_projection, ProjectionUpdate,
+};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ProjectOutcome {
@@ -38,6 +41,9 @@ pub fn needs_projection(projection: Option<&Projection>, desired: DesiredState) 
     let Some(p) = projection else {
         return true;
     };
+    if p.calendar_id != PROJECTION_TARGET_ID {
+        return true;
+    }
     if p.last_error.is_some() {
         return true;
     }
@@ -98,185 +104,170 @@ fn release_lease(conn: &Connection, item_id: i64, now: DateTime<Utc>) -> Result<
     Ok(())
 }
 
-fn list_window(center: NaiveDate, other: Option<NaiveDate>) -> (NaiveDate, NaiveDate) {
-    let min = match other {
-        Some(date) => center.min(date),
-        None => center,
-    };
-    let max = match other {
-        Some(date) => center.max(date),
-        None => center,
-    };
-    (min - Days::new(7), max + Days::new(7))
+fn normalize_url(value: Option<&str>) -> Option<&str> {
+    match value {
+        Some(value) if !value.is_empty() => Some(value),
+        _ => None,
+    }
 }
 
-fn event_matches_spec(event: &RemoteEvent, spec: &EventSpec) -> bool {
-    event.summary == spec.summary
-        && event.description.as_deref().unwrap_or("") == spec.description
-        && event.start == spec.start_date
-        && event.end == spec.end_date
+fn reminder_matches_spec(reminder: &RemoteReminder, spec: &ReminderSpec) -> bool {
+    reminder.name == spec.name
+        && reminder.body.as_deref().unwrap_or("") == spec.body
+        && reminder.due_date == spec.due_date
+        && normalize_url(reminder.url.as_deref()) == normalize_url(spec.url.as_deref())
 }
 
-fn choose_canonical(events: &[RemoteEvent], stored_uid: Option<&str>) -> Option<usize> {
-    if let Some(uid) = stored_uid {
-        if let Some(index) = events
+fn choose_canonical(reminders: &[RemoteReminder], stored_id: Option<&str>) -> Option<usize> {
+    if let Some(id) = stored_id {
+        if let Some(index) = reminders
             .iter()
-            .position(|event| event.uid.as_deref() == Some(uid))
+            .position(|reminder| reminder.id.as_deref() == Some(id))
         {
             return Some(index);
         }
     }
-    events
+    let far_future = NaiveDate::from_ymd_opt(9999, 12, 31).unwrap();
+    reminders
         .iter()
         .enumerate()
-        .min_by_key(|(_, event)| (event.start, event.uid.clone().unwrap_or_default()))
+        .min_by_key(|(_, reminder)| {
+            (
+                reminder.due_date.unwrap_or(far_future),
+                reminder
+                    .created_at
+                    .map(|value| (value * 1000.0) as i64)
+                    .unwrap_or(i64::MAX),
+                reminder.id.clone().unwrap_or_default(),
+            )
+        })
         .map(|(index, _)| index)
 }
 
 fn apply_present(
-    calendar: &dyn CalendarClient,
+    reminders: &dyn RemindersClient,
     item: &Item,
     projection: &Projection,
-    spec: &EventSpec,
+    spec: &ReminderSpec,
 ) -> Result<Applied> {
-    let (window_start, window_end) = list_window(spec.start_date, projection.projected_start);
-    let events = calendar.list_events(window_start, window_end)?;
-    let matches: Vec<RemoteEvent> = events
+    let remote = reminders.list_reminders()?;
+    let matches: Vec<RemoteReminder> = remote
         .into_iter()
-        .filter(|event| event.marker().as_deref() == Some(item.source_key.as_str()))
+        .filter(|reminder| reminder.marker().as_deref() == Some(item.source_key.as_str()))
         .collect();
 
     let canonical_index = choose_canonical(&matches, projection.event_uid.as_deref());
     let canonical = canonical_index.map(|index| matches[index].clone());
 
-    // Remove managed duplicates, keeping the canonical event.
-    for (index, event) in matches.iter().enumerate() {
+    // Remove managed duplicates, keeping the canonical reminder.
+    for (index, reminder) in matches.iter().enumerate() {
         if Some(index) == canonical_index {
             continue;
         }
-        let uid = event.uid.as_deref().ok_or_else(|| {
-            Error::Calendar("duplicate managed event has no uid; cannot delete it".into())
+        let id = reminder.id.as_deref().ok_or_else(|| {
+            Error::Reminders("duplicate managed reminder has no id; cannot delete it".into())
         })?;
-        calendar.delete_event(uid)?;
+        reminders.delete_reminder(id)?;
     }
 
-    let (uid, needs_update) = match canonical {
-        Some(event) => {
-            let uid = event.uid.clone().ok_or_else(|| {
-                Error::Calendar("managed event has no uid; cannot update it".into())
+    let (id, needs_update) = match canonical {
+        Some(reminder) => {
+            let id = reminder.id.clone().ok_or_else(|| {
+                Error::Reminders("managed reminder has no id; cannot update it".into())
             })?;
-            (uid, !event_matches_spec(&event, spec))
+            (id, !reminder_matches_spec(&reminder, spec))
         }
         None => {
-            calendar.create_event(spec)?;
-            // Re-list and adopt the event carrying our marker.
-            let events = calendar.list_events(window_start, window_end)?;
-            let matches: Vec<RemoteEvent> = events
+            reminders.create_reminder(spec)?;
+            // Re-list and adopt the reminder carrying our marker.
+            let remote = reminders.list_reminders()?;
+            let matches: Vec<RemoteReminder> = remote
                 .into_iter()
-                .filter(|event| event.marker().as_deref() == Some(item.source_key.as_str()))
+                .filter(|reminder| reminder.marker().as_deref() == Some(item.source_key.as_str()))
                 .collect();
             let index = choose_canonical(&matches, None).ok_or_else(|| {
-                Error::Calendar(
-                    "created event was not found by its Quelle-ID marker after re-listing".into(),
+                Error::Reminders(
+                    "created reminder was not found by its Quelle-ID marker after re-listing"
+                        .into(),
                 )
             })?;
-            for (other_index, event) in matches.iter().enumerate() {
+            for (other_index, reminder) in matches.iter().enumerate() {
                 if other_index == index {
                     continue;
                 }
-                if let Some(other_uid) = event.uid.as_deref() {
-                    calendar.delete_event(other_uid)?;
+                if let Some(other_id) = reminder.id.as_deref() {
+                    reminders.delete_reminder(other_id)?;
                 }
             }
-            let uid = matches[index].uid.clone().ok_or_else(|| {
-                Error::Calendar("created event has no uid in the calendar response".into())
+            let id = matches[index].id.clone().ok_or_else(|| {
+                Error::Reminders("created reminder has no id in the helper response".into())
             })?;
-            (uid, false)
+            (id, false)
         }
     };
 
     if needs_update {
-        calendar.update_event(&uid, spec)?;
+        reminders.update_reminder(&id, spec)?;
     }
 
     Ok(Applied {
         projected_state: ProjectedState::Present,
-        event_uid: Some(uid),
-        projected_start: Some(spec.start_date),
+        event_uid: Some(id),
+        projected_start: spec.due_date,
         projected_hash: Some(spec.content_hash()),
     })
 }
 
 fn apply_absent(
-    calendar: &dyn CalendarClient,
+    reminders: &dyn RemindersClient,
     item: &Item,
-    decision: &Decision,
     projection: &Projection,
-    today: NaiveDate,
 ) -> Result<Applied> {
-    let mut anchors = vec![today];
-    if let Some(date) = projection.projected_start {
-        anchors.push(date);
-    }
-    if let Some(date) = item.due_date {
-        anchors.push(date);
-    }
-    if let Some(date) = desired_action_date(item, decision) {
-        anchors.push(date);
-    }
-    if let Some(date) = decision.recheck_after {
-        anchors.push(date);
-    }
-    let min = *anchors.iter().min().unwrap();
-    let max = *anchors.iter().max().unwrap();
-    let (window_start, window_end) = list_window(min, Some(max));
-
-    let events = calendar.list_events(window_start, window_end)?;
-    let mut targets: Vec<RemoteEvent> = Vec::new();
-    for event in events {
-        let matches_uid = projection
+    let remote = reminders.list_reminders()?;
+    let mut targets: Vec<RemoteReminder> = Vec::new();
+    for reminder in remote {
+        let matches_id = projection
             .event_uid
             .as_deref()
-            .map(|uid| event.uid.as_deref() == Some(uid))
+            .map(|id| reminder.id.as_deref() == Some(id))
             .unwrap_or(false);
-        let matches_marker = event.marker().as_deref() == Some(item.source_key.as_str());
-        if (matches_uid || matches_marker)
+        let matches_marker = reminder.marker().as_deref() == Some(item.source_key.as_str());
+        if (matches_id || matches_marker)
             && !targets
                 .iter()
-                .any(|existing| existing.uid == event.uid && event.uid.is_some())
+                .any(|existing| existing.id == reminder.id && reminder.id.is_some())
         {
-            targets.push(event);
+            targets.push(reminder);
         }
     }
 
-    let mut last_deleted_uid = None;
+    let mut last_deleted_id = None;
     for target in &targets {
-        let uid = target
-            .uid
-            .as_deref()
-            .ok_or_else(|| Error::Calendar("managed event has no uid; cannot delete it".into()))?;
-        calendar.delete_event(uid)?;
-        last_deleted_uid = Some(uid.to_string());
+        let id = target.id.as_deref().ok_or_else(|| {
+            Error::Reminders("managed reminder has no id; cannot delete it".into())
+        })?;
+        reminders.delete_reminder(id)?;
+        last_deleted_id = Some(id.to_string());
     }
 
     Ok(Applied {
         projected_state: ProjectedState::Absent,
-        event_uid: projection.event_uid.clone().or(last_deleted_uid),
+        event_uid: projection.event_uid.clone().or(last_deleted_id),
         projected_start: projection.projected_start,
         projected_hash: projection.projected_hash.clone(),
     })
 }
 
 /// Run one projection pass for a single item. Store-first: the item and
-/// decision are already committed. Calendar failures are recorded as a pending
+/// decision are already committed. Reminders failures are recorded as a pending
 /// projection with `last_error` instead of returning an error, so the caller
 /// can report the explicit pending status.
 pub fn project_item(
     conn: &mut Connection,
-    calendar: Option<&dyn CalendarClient>,
-    calendar_error: Option<&str>,
+    reminders: Option<&dyn RemindersClient>,
+    reminders_error: Option<&str>,
     item_id: i64,
-    today: NaiveDate,
+    _today: NaiveDate,
     now: DateTime<Utc>,
 ) -> Result<ProjectOutcome> {
     if !claim_lease(conn, item_id, now)? {
@@ -299,12 +290,12 @@ pub fn project_item(
         .ok_or_else(|| Error::NotFound(format!("projection for item {item_id} not found")))?;
     let desired = desired_state_for(&view.item, &view.current_decision);
 
-    let needs_calendar_for_absent = projection.event_uid.is_some()
+    let needs_remote_for_absent = projection.event_uid.is_some()
         || projection.projected_hash.is_some()
         || projection.projected_start.is_some()
         || projection.projected_state == ProjectedState::Present;
 
-    if desired == DesiredState::Absent && !needs_calendar_for_absent {
+    if desired == DesiredState::Absent && !needs_remote_for_absent {
         let applied = Applied {
             projected_state: ProjectedState::Absent,
             event_uid: projection.event_uid.clone(),
@@ -321,14 +312,15 @@ pub fn project_item(
                 projected_hash: applied.projected_hash,
                 last_error: None,
             },
+            PROJECTION_TARGET_ID,
             now,
         )?;
         return Ok(ProjectOutcome::from_projection(Some(updated), None));
     }
 
-    let Some(calendar) = calendar else {
-        let message = calendar_error
-            .unwrap_or("calendar is not configured")
+    let Some(reminders) = reminders else {
+        let message = reminders_error
+            .unwrap_or("Reminders bridge is not configured")
             .to_string();
         let failed = record_failure(conn, item_id, &message, now)?;
         return Ok(ProjectOutcome::from_projection(Some(failed), Some(message)));
@@ -336,23 +328,17 @@ pub fn project_item(
 
     let attempt: Result<Applied> = match desired {
         DesiredState::Present => {
-            let spec = match build_event_spec(&view.item, &view.current_decision, today) {
+            let spec = match build_reminder_spec(&view.item, &view.current_decision) {
                 Some(spec) => spec,
                 None => {
-                    let message = "item is desired present but has no action date".to_string();
+                    let message = "item is desired present but has no reminder spec".to_string();
                     let failed = record_failure(conn, item_id, &message, now)?;
                     return Ok(ProjectOutcome::from_projection(Some(failed), Some(message)));
                 }
             };
-            apply_present(calendar, &view.item, &projection, &spec)
+            apply_present(reminders, &view.item, &projection, &spec)
         }
-        DesiredState::Absent => apply_absent(
-            calendar,
-            &view.item,
-            &view.current_decision,
-            &projection,
-            today,
-        ),
+        DesiredState::Absent => apply_absent(reminders, &view.item, &projection),
     };
 
     match attempt {
@@ -367,6 +353,7 @@ pub fn project_item(
                     projected_hash: applied.projected_hash,
                     last_error: None,
                 },
+                PROJECTION_TARGET_ID,
                 now,
             )?;
             Ok(ProjectOutcome::from_projection(Some(updated), None))
@@ -405,7 +392,7 @@ pub struct ReconcileCounts {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ReconcileReport {
-    pub events_scanned: usize,
+    pub reminders_scanned: usize,
     pub items_checked: usize,
     pub missing: Vec<ReconcileFinding>,
     pub stale: Vec<ReconcileFinding>,
@@ -415,44 +402,26 @@ pub struct ReconcileReport {
     pub counts: ReconcileCounts,
 }
 
-/// Strictly read-only comparison of stored items with the AI Inbox calendar.
+/// Strictly read-only comparison of stored items with the AI Inbox Reminders list.
 pub fn scan(
-    calendar: &dyn CalendarClient,
+    reminders: &dyn RemindersClient,
     views: &[ItemView],
-    today: NaiveDate,
+    _today: NaiveDate,
 ) -> Result<ReconcileReport> {
-    let mut dates = vec![today];
-    for view in views {
-        if let Some(date) = view.item.due_date {
-            dates.push(date);
-        }
-        if let Some(date) = view.current_decision.recheck_after {
-            dates.push(date);
-        }
-        if let Some(projection) = &view.projection {
-            if let Some(date) = projection.projected_start {
-                dates.push(date);
-            }
-        }
-    }
-    let min_date = *dates.iter().min().unwrap();
-    let max_date = *dates.iter().max().unwrap();
-    let window_start = min_date - Days::new(365);
-    let window_end = max_date + Days::new(365);
-    let events = calendar.list_events(window_start, window_end)?;
+    let remote = reminders.list_reminders()?;
 
-    let mut managed: BTreeMap<String, Vec<RemoteEvent>> = BTreeMap::new();
+    let mut managed: BTreeMap<String, Vec<RemoteReminder>> = BTreeMap::new();
     let mut unknown = Vec::new();
-    for event in &events {
-        match event.marker() {
-            Some(marker) => managed.entry(marker).or_default().push(event.clone()),
+    for reminder in &remote {
+        match reminder.marker() {
+            Some(marker) => managed.entry(marker).or_default().push(reminder.clone()),
             None => unknown.push(ReconcileFinding {
                 source_key: None,
                 item_id: None,
-                uid: event.uid.clone(),
-                summary: Some(event.summary.clone()),
-                start: Some(event.start),
-                reason: Some("event in AI Inbox has no Quelle-ID marker".into()),
+                uid: reminder.id.clone(),
+                summary: Some(reminder.name.clone()),
+                start: reminder.due_date,
+                reason: Some("reminder in AI Inbox has no Quelle-ID marker".into()),
                 canonical_uid: None,
             }),
         }
@@ -464,52 +433,52 @@ pub fn scan(
     let mut orphaned = Vec::new();
 
     for view in views {
-        let marker_events = managed.remove(&view.item.source_key).unwrap_or_default();
+        let marker_reminders = managed.remove(&view.item.source_key).unwrap_or_default();
         let desired = desired_state_for(&view.item, &view.current_decision);
         match desired {
             DesiredState::Present => {
-                if marker_events.is_empty() {
+                if marker_reminders.is_empty() {
                     missing.push(ReconcileFinding {
                         source_key: Some(view.item.source_key.clone()),
                         item_id: Some(view.item.id),
                         uid: None,
                         summary: None,
                         start: desired_action_date(&view.item, &view.current_decision),
-                        reason: Some("desired present, but no managed event found".into()),
+                        reason: Some("desired present, but no managed reminder found".into()),
                         canonical_uid: None,
                     });
                     continue;
                 }
-                let stored_uid = view
+                let stored_id = view
                     .projection
                     .as_ref()
-                    .and_then(|p| p.event_uid.as_deref());
-                let canonical_index = choose_canonical(&marker_events, stored_uid).unwrap();
-                let canonical = &marker_events[canonical_index];
-                if marker_events.len() > 1 {
+                    .and_then(|projection| projection.event_uid.as_deref());
+                let canonical_index = choose_canonical(&marker_reminders, stored_id).unwrap();
+                let canonical = &marker_reminders[canonical_index];
+                if marker_reminders.len() > 1 {
                     duplicates.push(ReconcileFinding {
                         source_key: Some(view.item.source_key.clone()),
                         item_id: Some(view.item.id),
-                        uid: canonical.uid.clone(),
-                        summary: Some(canonical.summary.clone()),
-                        start: Some(canonical.start),
+                        uid: canonical.id.clone(),
+                        summary: Some(canonical.name.clone()),
+                        start: canonical.due_date,
                         reason: Some(format!(
-                            "{} events carry this Quelle-ID marker",
-                            marker_events.len()
+                            "{} reminders carry this Quelle-ID marker",
+                            marker_reminders.len()
                         )),
-                        canonical_uid: canonical.uid.clone(),
+                        canonical_uid: canonical.id.clone(),
                     });
                 }
-                if let Some(spec) = build_event_spec(&view.item, &view.current_decision, today) {
-                    if !event_matches_spec(canonical, &spec) {
+                if let Some(spec) = build_reminder_spec(&view.item, &view.current_decision) {
+                    if !reminder_matches_spec(canonical, &spec) {
                         stale.push(ReconcileFinding {
                             source_key: Some(view.item.source_key.clone()),
                             item_id: Some(view.item.id),
-                            uid: canonical.uid.clone(),
-                            summary: Some(canonical.summary.clone()),
-                            start: Some(canonical.start),
+                            uid: canonical.id.clone(),
+                            summary: Some(canonical.name.clone()),
+                            start: canonical.due_date,
                             reason: Some(
-                                "event summary, description, or date differs from desired state"
+                                "reminder name, body, due date, or URL differs from desired state"
                                     .into(),
                             ),
                             canonical_uid: None,
@@ -518,15 +487,16 @@ pub fn scan(
                 }
             }
             DesiredState::Absent => {
-                for event in &marker_events {
+                for reminder in &marker_reminders {
                     orphaned.push(ReconcileFinding {
                         source_key: Some(view.item.source_key.clone()),
                         item_id: Some(view.item.id),
-                        uid: event.uid.clone(),
-                        summary: Some(event.summary.clone()),
-                        start: Some(event.start),
+                        uid: reminder.id.clone(),
+                        summary: Some(reminder.name.clone()),
+                        start: reminder.due_date,
                         reason: Some(
-                            "managed event exists for an item whose desired state is absent".into(),
+                            "managed reminder exists for an item whose desired state is absent"
+                                .into(),
                         ),
                         canonical_uid: None,
                     });
@@ -535,15 +505,15 @@ pub fn scan(
         }
     }
 
-    for (source_key, events) in managed {
-        for event in events {
+    for (source_key, reminders) in managed {
+        for reminder in reminders {
             orphaned.push(ReconcileFinding {
                 source_key: Some(source_key.clone()),
                 item_id: None,
-                uid: event.uid.clone(),
-                summary: Some(event.summary.clone()),
-                start: Some(event.start),
-                reason: Some("managed event has no matching item".into()),
+                uid: reminder.id.clone(),
+                summary: Some(reminder.name.clone()),
+                start: reminder.due_date,
+                reason: Some("managed reminder has no matching item".into()),
                 canonical_uid: None,
             });
         }
@@ -558,7 +528,7 @@ pub fn scan(
     };
 
     Ok(ReconcileReport {
-        events_scanned: events.len(),
+        reminders_scanned: remote.len(),
         items_checked: views.len(),
         missing,
         stale,
@@ -566,6 +536,94 @@ pub fn scan(
         orphaned,
         unknown,
         counts,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MigrationOutcome {
+    pub items_processed: usize,
+    pub items_migrated: usize,
+    pub reminder_errors: usize,
+    pub calendar_events_deleted: usize,
+    pub calendar_events_kept: usize,
+    pub unknown_calendar_events: usize,
+    pub errors: Vec<String>,
+}
+
+/// Migrate every store item to the Reminders projection and remove old AI Inbox
+/// calendar events only for items whose reminder projection is safely stored.
+/// Unknown calendar events and events for items with pending projections are kept.
+pub fn migrate_from_calendar(
+    conn: &mut Connection,
+    reminders: &dyn RemindersClient,
+    calendar: &dyn CalendarClient,
+    today: NaiveDate,
+    now: DateTime<Utc>,
+) -> Result<MigrationOutcome> {
+    let views = list_views(conn)?;
+    let mut migrated: BTreeMap<i64, bool> = BTreeMap::new();
+    let mut errors = Vec::new();
+    let mut items_migrated = 0usize;
+    let mut reminder_errors = 0usize;
+
+    for view in &views {
+        let desired = desired_state_for(&view.item, &view.current_decision);
+        let result = project_item(conn, Some(reminders), None, view.item.id, today, now)?;
+        if result.status == desired.as_str() {
+            migrated.insert(view.item.id, true);
+            items_migrated += 1;
+        } else {
+            migrated.insert(view.item.id, false);
+            reminder_errors += 1;
+            let detail = result
+                .error
+                .unwrap_or_else(|| "projection is still pending".to_string());
+            errors.push(format!("{}: {detail}", view.item.source_key));
+        }
+    }
+
+    let views = list_views(conn)?;
+    let mut safe_markers = BTreeMap::new();
+    for view in &views {
+        let safe = migrated.get(&view.item.id).copied().unwrap_or(false);
+        safe_markers.insert(view.item.source_key.clone(), safe);
+    }
+
+    let start = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
+    let end = NaiveDate::from_ymd_opt(2999, 12, 31).unwrap();
+    let events: Vec<RemoteEvent> = calendar.list_events(start, end)?;
+    let mut calendar_events_deleted = 0usize;
+    let mut calendar_events_kept = 0usize;
+    let mut unknown_calendar_events = 0usize;
+
+    for event in &events {
+        match event.marker() {
+            Some(marker) => {
+                if safe_markers.get(&marker).copied().unwrap_or(false) {
+                    if let Some(uid) = event.uid.as_deref() {
+                        calendar.delete_event(uid)?;
+                        calendar_events_deleted += 1;
+                    } else {
+                        calendar_events_kept += 1;
+                    }
+                } else {
+                    calendar_events_kept += 1;
+                }
+            }
+            None => unknown_calendar_events += 1,
+        }
+    }
+
+    calendar_events_kept += unknown_calendar_events;
+
+    Ok(MigrationOutcome {
+        items_processed: views.len(),
+        items_migrated,
+        reminder_errors,
+        calendar_events_deleted,
+        calendar_events_kept,
+        unknown_calendar_events,
+        errors,
     })
 }
 
@@ -579,96 +637,94 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use tempfile::TempDir;
 
-    struct FakeCalendar {
-        events: RefCell<Vec<RemoteEvent>>,
-        next_uid: Cell<u64>,
+    struct FakeReminders {
+        reminders: RefCell<Vec<RemoteReminder>>,
+        next_id: Cell<u64>,
         fail_create: Cell<bool>,
         deletes: Cell<usize>,
     }
 
-    impl FakeCalendar {
+    impl FakeReminders {
         fn new() -> Self {
-            FakeCalendar {
-                events: RefCell::new(Vec::new()),
-                next_uid: Cell::new(1),
+            FakeReminders {
+                reminders: RefCell::new(Vec::new()),
+                next_id: Cell::new(1),
                 fail_create: Cell::new(false),
                 deletes: Cell::new(0),
             }
         }
 
-        fn seed(&self, source_key: &str, start: &str) -> String {
-            let uid = format!("uid-{}", self.next_uid.get());
-            self.next_uid.set(self.next_uid.get() + 1);
-            self.events.borrow_mut().push(RemoteEvent {
-                uid: Some(uid.clone()),
-                summary: "[AI] seeded – source".to_string(),
-                description: Some(format!("Quelle-ID: {source_key}")),
-                location: None,
-                start: parse_date(start).unwrap(),
-                end: parse_date(start).unwrap() + Days::new(1),
+        fn seed(&self, source_key: &str, due: Option<&str>) -> String {
+            let id = format!("reminder-{}", self.next_id.get());
+            let created = self.next_id.get() as f64;
+            self.next_id.set(self.next_id.get() + 1);
+            self.reminders.borrow_mut().push(RemoteReminder {
+                id: Some(id.clone()),
+                name: "[AI] seeded – source".to_string(),
+                body: Some(format!("Quelle-ID: {source_key}")),
+                due_date: due.map(|value| parse_date(value).unwrap()),
+                url: None,
+                completed: false,
+                created_at: Some(created),
             });
-            uid
+            id
         }
 
         fn count(&self) -> usize {
-            self.events.borrow().len()
+            self.reminders.borrow().len()
         }
     }
 
-    impl CalendarClient for FakeCalendar {
-        fn list_events(&self, start: NaiveDate, end: NaiveDate) -> Result<Vec<RemoteEvent>> {
-            Ok(self
-                .events
-                .borrow()
-                .iter()
-                .filter(|e| e.start >= start && e.start <= end)
-                .cloned()
-                .collect())
+    impl RemindersClient for FakeReminders {
+        fn list_reminders(&self) -> Result<Vec<RemoteReminder>> {
+            Ok(self.reminders.borrow().clone())
         }
 
-        fn create_event(&self, spec: &EventSpec) -> Result<()> {
+        fn create_reminder(&self, spec: &ReminderSpec) -> Result<()> {
             if self.fail_create.get() {
-                return Err(Error::Calendar("simulated create failure".into()));
+                return Err(Error::Reminders("simulated create failure".into()));
             }
-            let uid = format!("uid-{}", self.next_uid.get());
-            self.next_uid.set(self.next_uid.get() + 1);
-            self.events.borrow_mut().push(RemoteEvent {
-                uid: Some(uid),
-                summary: spec.summary.clone(),
-                description: Some(spec.description.clone()),
-                location: None,
-                start: spec.start_date,
-                end: spec.end_date,
+            let id = format!("reminder-{}", self.next_id.get());
+            let created = self.next_id.get() as f64;
+            self.next_id.set(self.next_id.get() + 1);
+            self.reminders.borrow_mut().push(RemoteReminder {
+                id: Some(id),
+                name: spec.name.clone(),
+                body: Some(spec.body.clone()),
+                due_date: spec.due_date,
+                url: spec.url.clone(),
+                completed: false,
+                created_at: Some(created),
             });
             Ok(())
         }
 
-        fn update_event(&self, uid: &str, spec: &EventSpec) -> Result<()> {
-            let mut events = self.events.borrow_mut();
-            let event = events
+        fn update_reminder(&self, id: &str, spec: &ReminderSpec) -> Result<()> {
+            let mut reminders = self.reminders.borrow_mut();
+            let reminder = reminders
                 .iter_mut()
-                .find(|e| e.uid.as_deref() == Some(uid))
-                .ok_or_else(|| Error::Calendar("update target missing".into()))?;
-            event.summary = spec.summary.clone();
-            event.description = Some(spec.description.clone());
-            event.start = spec.start_date;
-            event.end = spec.end_date;
+                .find(|reminder| reminder.id.as_deref() == Some(id))
+                .ok_or_else(|| Error::Reminders("update target missing".into()))?;
+            reminder.name = spec.name.clone();
+            reminder.body = Some(spec.body.clone());
+            reminder.due_date = spec.due_date;
+            reminder.url = spec.url.clone();
             Ok(())
         }
 
-        fn delete_event(&self, uid: &str) -> Result<()> {
+        fn delete_reminder(&self, id: &str) -> Result<()> {
             self.deletes.set(self.deletes.get() + 1);
-            self.events
+            self.reminders
                 .borrow_mut()
-                .retain(|e| e.uid.as_deref() != Some(uid));
+                .retain(|reminder| reminder.id.as_deref() != Some(id));
             Ok(())
         }
     }
 
-    fn setup() -> (TempDir, Connection, FakeCalendar) {
+    fn setup() -> (TempDir, Connection, FakeReminders) {
         let dir = TempDir::new().unwrap();
         let conn = open_and_migrate(&dir.path().join("inbox.sqlite")).unwrap();
-        (dir, conn, FakeCalendar::new())
+        (dir, conn, FakeReminders::new())
     }
 
     fn input(key: &str, due: Option<&str>) -> NewItemInput {
@@ -682,6 +738,7 @@ mod tests {
             outcome: None,
             next_action: None,
             waiting_on: None,
+            source_url: None,
         }
     }
 
@@ -701,7 +758,7 @@ mod tests {
             &input("k1", Some("2026-12-18")),
             Actor::Agent,
             "captured",
-            "calendar.ai_inbox",
+            PROJECTION_TARGET_ID,
             now(),
         )
         .unwrap();
@@ -712,10 +769,15 @@ mod tests {
         let view = load_view_by_id(&conn, out.item_id).unwrap().unwrap();
         let projection = view.projection.unwrap();
         assert_eq!(projection.projected_state, ProjectedState::Present);
+        assert_eq!(projection.calendar_id, PROJECTION_TARGET_ID);
         let uid = projection.event_uid.clone().unwrap();
         assert!(projection.projected_hash.is_some());
+        assert_eq!(
+            projection.projected_start,
+            Some(parse_date("2026-12-18").unwrap())
+        );
 
-        // A second pass adopts the same event instead of duplicating it.
+        // A second pass adopts the same reminder instead of duplicating it.
         let second =
             project_item(&mut conn, Some(&fake), None, out.item_id, today(), now()).unwrap();
         assert_eq!(second.status, "present");
@@ -732,14 +794,39 @@ mod tests {
     }
 
     #[test]
-    fn decision_updates_existing_event_and_removal_deletes_it() {
+    fn undated_open_item_projects_without_due_date() {
+        let (_dir, mut conn, fake) = setup();
+        let out = insert_capture(
+            &mut conn,
+            &input("undated", None),
+            Actor::Agent,
+            "captured",
+            PROJECTION_TARGET_ID,
+            now(),
+        )
+        .unwrap();
+        let view = load_view_by_id(&conn, out.item_id).unwrap().unwrap();
+        assert_eq!(
+            view.projection.as_ref().unwrap().desired_state,
+            DesiredState::Present
+        );
+        let result =
+            project_item(&mut conn, Some(&fake), None, out.item_id, today(), now()).unwrap();
+        assert_eq!(result.status, "present");
+        let reminders = fake.reminders.borrow();
+        assert_eq!(reminders.len(), 1);
+        assert_eq!(reminders[0].due_date, None);
+    }
+
+    #[test]
+    fn decision_updates_existing_reminder_and_removal_deletes_it() {
         let (_dir, mut conn, fake) = setup();
         let out = insert_capture(
             &mut conn,
             &input("k1", Some("2026-12-18")),
             Actor::Agent,
             "captured",
-            "calendar.ai_inbox",
+            PROJECTION_TARGET_ID,
             now(),
         )
         .unwrap();
@@ -763,7 +850,7 @@ mod tests {
                 clarification: Clarification::default(),
             },
             None,
-            "calendar.ai_inbox",
+            PROJECTION_TARGET_ID,
             now(),
         )
         .unwrap();
@@ -771,9 +858,9 @@ mod tests {
             project_item(&mut conn, Some(&fake), None, out.item_id, today(), now()).unwrap();
         assert_eq!(result.status, "present");
         assert_eq!(fake.count(), 1);
-        let event = fake.events.borrow()[0].clone();
-        assert_eq!(event.uid.as_deref(), Some(uid.as_str()));
-        assert_eq!(event.start, parse_date("2026-12-30").unwrap());
+        let reminder = fake.reminders.borrow()[0].clone();
+        assert_eq!(reminder.id.as_deref(), Some(uid.as_str()));
+        assert_eq!(reminder.due_date, Some(parse_date("2026-12-30").unwrap()));
         let projection = load_view_by_id(&conn, out.item_id)
             .unwrap()
             .unwrap()
@@ -792,7 +879,7 @@ mod tests {
                 clarification: Clarification::default(),
             },
             None,
-            "calendar.ai_inbox",
+            PROJECTION_TARGET_ID,
             now(),
         )
         .unwrap();
@@ -804,32 +891,32 @@ mod tests {
     }
 
     #[test]
-    fn promoted_owner_moved_event_marks_absent_without_delete() {
+    fn promoted_owner_moved_reminder_marks_absent_without_delete() {
         let (_dir, mut conn, fake) = setup();
         let out = insert_capture(
             &mut conn,
             &input("k1", Some("2026-12-18")),
             Actor::Agent,
             "captured",
-            "calendar.ai_inbox",
+            PROJECTION_TARGET_ID,
             now(),
         )
         .unwrap();
         project_item(&mut conn, Some(&fake), None, out.item_id, today(), now()).unwrap();
-        // Owner moves the event out of AI Inbox.
-        fake.events.borrow_mut().clear();
+        // Owner moves the reminder out of the AI Inbox list.
+        fake.reminders.borrow_mut().clear();
         append_decision(
             &mut conn,
             out.item_id,
             &crate::store::DecideInput {
                 decision: DecisionKind::Promoted,
                 actor: Actor::Human,
-                reason: "moved to Privat".into(),
+                reason: "moved to human list".into(),
                 recheck_after: None,
                 clarification: Clarification::default(),
             },
             None,
-            "calendar.ai_inbox",
+            PROJECTION_TARGET_ID,
             now(),
         )
         .unwrap();
@@ -840,14 +927,14 @@ mod tests {
     }
 
     #[test]
-    fn calendar_failure_records_pending_and_retries() {
+    fn reminders_failure_records_pending_and_retries() {
         let (_dir, mut conn, fake) = setup();
         let out = insert_capture(
             &mut conn,
             &input("k1", Some("2026-12-18")),
             Actor::Agent,
             "captured",
-            "calendar.ai_inbox",
+            PROJECTION_TARGET_ID,
             now(),
         )
         .unwrap();
@@ -873,25 +960,28 @@ mod tests {
     }
 
     #[test]
-    fn duplicates_adopt_canonical_event() {
+    fn duplicates_adopt_canonical_reminder() {
         let (_dir, mut conn, fake) = setup();
         let out = insert_capture(
             &mut conn,
             &input("k1", Some("2026-12-18")),
             Actor::Agent,
             "captured",
-            "calendar.ai_inbox",
+            PROJECTION_TARGET_ID,
             now(),
         )
         .unwrap();
-        let first = fake.seed("k1", "2026-12-18");
-        let _second = fake.seed("k1", "2026-12-19");
+        let first = fake.seed("k1", Some("2026-12-18"));
+        let _second = fake.seed("k1", Some("2026-12-19"));
         let result =
             project_item(&mut conn, Some(&fake), None, out.item_id, today(), now()).unwrap();
         assert_eq!(result.status, "present");
         assert_eq!(fake.count(), 1);
         assert_eq!(fake.deletes.get(), 1);
-        assert_eq!(fake.events.borrow()[0].uid.as_deref(), Some(first.as_str()));
+        assert_eq!(
+            fake.reminders.borrow()[0].id.as_deref(),
+            Some(first.as_str())
+        );
     }
 
     #[test]
@@ -902,7 +992,7 @@ mod tests {
             &input("present", Some("2026-12-18")),
             Actor::Agent,
             "captured",
-            "calendar.ai_inbox",
+            PROJECTION_TARGET_ID,
             now(),
         )
         .unwrap();
@@ -911,7 +1001,7 @@ mod tests {
             &input("missing", Some("2026-12-18")),
             Actor::Agent,
             "captured",
-            "calendar.ai_inbox",
+            PROJECTION_TARGET_ID,
             now(),
         )
         .unwrap();
@@ -920,7 +1010,7 @@ mod tests {
             &input("stale", Some("2026-12-18")),
             Actor::Agent,
             "captured",
-            "calendar.ai_inbox",
+            PROJECTION_TARGET_ID,
             now(),
         )
         .unwrap();
@@ -929,7 +1019,7 @@ mod tests {
             &input("dup", Some("2026-12-18")),
             Actor::Agent,
             "captured",
-            "calendar.ai_inbox",
+            PROJECTION_TARGET_ID,
             now(),
         )
         .unwrap();
@@ -938,22 +1028,23 @@ mod tests {
         }
         // Make "stale" differ.
         {
-            let mut events = fake.events.borrow_mut();
-            for event in events.iter_mut() {
-                if event.marker().as_deref() == Some("stale") {
-                    event.summary = "wrong".into();
+            let mut reminders = fake.reminders.borrow_mut();
+            for reminder in reminders.iter_mut() {
+                if reminder.marker().as_deref() == Some("stale") {
+                    reminder.name = "wrong".into();
                 }
             }
         }
-        fake.seed("dup", "2026-12-18");
-        fake.seed("orphan", "2026-12-18");
-        fake.events.borrow_mut().push(RemoteEvent {
-            uid: Some("unknown-uid".into()),
-            summary: "unmarked".into(),
-            description: None,
-            location: None,
-            start: parse_date("2026-12-18").unwrap(),
-            end: parse_date("2026-12-19").unwrap(),
+        fake.seed("dup", Some("2026-12-18"));
+        fake.seed("orphan", Some("2026-12-18"));
+        fake.reminders.borrow_mut().push(RemoteReminder {
+            id: Some("unknown-id".into()),
+            name: "unmarked".into(),
+            body: None,
+            due_date: Some(parse_date("2026-12-18").unwrap()),
+            url: None,
+            completed: false,
+            created_at: None,
         });
 
         let views = crate::store::list_views(&conn).unwrap();
@@ -964,5 +1055,116 @@ mod tests {
         assert_eq!(report.counts.orphaned, 1);
         assert_eq!(report.counts.unknown, 1);
         assert_eq!(report.items_checked, 4);
+    }
+
+    struct FakeCalendar {
+        events: RefCell<Vec<RemoteEvent>>,
+        deletes: Cell<usize>,
+    }
+
+    impl FakeCalendar {
+        fn new() -> Self {
+            FakeCalendar {
+                events: RefCell::new(Vec::new()),
+                deletes: Cell::new(0),
+            }
+        }
+
+        fn seed(&self, uid: &str, marker: Option<&str>) {
+            self.events.borrow_mut().push(RemoteEvent {
+                uid: Some(uid.to_string()),
+                summary: "[AI] seeded".into(),
+                description: marker.map(|marker| format!("Quelle-ID: {marker}")),
+                location: None,
+                start: parse_date("2026-12-18").unwrap(),
+                end: parse_date("2026-12-19").unwrap(),
+            });
+        }
+    }
+
+    impl CalendarClient for FakeCalendar {
+        fn list_events(&self, start: NaiveDate, end: NaiveDate) -> Result<Vec<RemoteEvent>> {
+            Ok(self
+                .events
+                .borrow()
+                .iter()
+                .filter(|event| event.start <= end && event.end >= start)
+                .cloned()
+                .collect())
+        }
+
+        fn create_event(&self, _spec: &crate::model::EventSpec) -> Result<()> {
+            Ok(())
+        }
+
+        fn update_event(&self, _uid: &str, _spec: &crate::model::EventSpec) -> Result<()> {
+            Ok(())
+        }
+
+        fn delete_event(&self, uid: &str) -> Result<()> {
+            self.deletes.set(self.deletes.get() + 1);
+            self.events
+                .borrow_mut()
+                .retain(|event| event.uid.as_deref() != Some(uid));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn migration_projects_reminders_and_removes_matching_calendar_events() {
+        let (_dir, mut conn, reminders) = setup();
+        insert_capture(
+            &mut conn,
+            &input("k1", Some("2026-12-18")),
+            Actor::Agent,
+            "captured",
+            "calendar.ai_inbox",
+            now(),
+        )
+        .unwrap();
+        let calendar = FakeCalendar::new();
+        calendar.seed("old-uid", Some("k1"));
+        calendar.seed("unknown-uid", None);
+
+        let outcome =
+            migrate_from_calendar(&mut conn, &reminders, &calendar, today(), now()).unwrap();
+        assert_eq!(outcome.items_processed, 1);
+        assert_eq!(outcome.items_migrated, 1);
+        assert_eq!(outcome.reminder_errors, 0);
+        assert_eq!(outcome.calendar_events_deleted, 1);
+        assert_eq!(outcome.unknown_calendar_events, 1);
+        assert_eq!(calendar.deletes.get(), 1);
+        assert_eq!(calendar.events.borrow().len(), 1);
+        assert_eq!(reminders.count(), 1);
+
+        let views = list_views(&conn).unwrap();
+        let projection = views[0].projection.as_ref().unwrap();
+        assert_eq!(projection.calendar_id, PROJECTION_TARGET_ID);
+        assert_eq!(projection.projected_state, ProjectedState::Present);
+    }
+
+    #[test]
+    fn migration_keeps_calendar_event_when_reminder_projection_fails() {
+        let (_dir, mut conn, reminders) = setup();
+        insert_capture(
+            &mut conn,
+            &input("k1", Some("2026-12-18")),
+            Actor::Agent,
+            "captured",
+            "calendar.ai_inbox",
+            now(),
+        )
+        .unwrap();
+        reminders.fail_create.set(true);
+        let calendar = FakeCalendar::new();
+        calendar.seed("old-uid", Some("k1"));
+
+        let outcome =
+            migrate_from_calendar(&mut conn, &reminders, &calendar, today(), now()).unwrap();
+        assert_eq!(outcome.items_migrated, 0);
+        assert_eq!(outcome.reminder_errors, 1);
+        assert_eq!(outcome.calendar_events_deleted, 0);
+        assert_eq!(calendar.events.borrow().len(), 1);
+        assert_eq!(calendar.deletes.get(), 0);
     }
 }

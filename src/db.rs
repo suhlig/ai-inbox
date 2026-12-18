@@ -5,7 +5,9 @@ use rusqlite::Connection;
 
 use crate::error::{Error, Result};
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
+
+const MIGRATION_V2: &str = "ALTER TABLE items ADD COLUMN source_url TEXT;";
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE items (
@@ -114,9 +116,12 @@ fn migrate(conn: &Connection) -> Result<()> {
             "database schema version {version} is newer than this binary supports ({SCHEMA_VERSION})"
         )));
     }
-    if version == 0 {
+    if version == 0 || version == 1 {
         let tx = conn.unchecked_transaction()?;
-        tx.execute_batch(SCHEMA_V1)?;
+        if version == 0 {
+            tx.execute_batch(SCHEMA_V1)?;
+        }
+        tx.execute_batch(MIGRATION_V2)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         return Ok(());

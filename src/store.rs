@@ -8,7 +8,7 @@ use crate::model::{
     ProjectedState, Projection,
 };
 
-const ITEM_COLUMNS: &str = "id, source_key, source, source_date, title, category, due_date, outcome, next_action, waiting_on, created_at, updated_at";
+const ITEM_COLUMNS: &str = "id, source_key, source, source_date, title, category, due_date, outcome, next_action, waiting_on, created_at, updated_at, source_url";
 const DECISION_COLUMNS: &str =
     "id, item_id, decision, decided_at, actor, reason, recheck_after, event_uid, calendar_id";
 const PROJECTION_COLUMNS: &str =
@@ -33,6 +33,7 @@ fn item_from_row(row: &Row<'_>) -> Result<Item> {
         outcome: row.get(7)?,
         next_action: row.get(8)?,
         waiting_on: row.get(9)?,
+        source_url: row.get(12)?,
         created_at: parse_ts(&created_at)?,
         updated_at: parse_ts(&updated_at)?,
     })
@@ -198,8 +199,8 @@ pub fn insert_capture(
     let tx = conn.transaction()?;
     let now_s = format_ts(now);
     tx.execute(
-        "INSERT INTO items (source_key, source, source_date, title, category, due_date, outcome, next_action, waiting_on, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO items (source_key, source, source_date, title, category, due_date, outcome, next_action, waiting_on, created_at, updated_at, source_url)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             input.source_key,
             input.source,
@@ -212,6 +213,7 @@ pub fn insert_capture(
             input.waiting_on,
             now_s,
             now_s,
+            input.source_url,
         ],
     )?;
     let item_id = tx.last_insert_rowid();
@@ -232,6 +234,7 @@ pub fn insert_capture(
         outcome: input.outcome.clone(),
         next_action: input.next_action.clone(),
         waiting_on: input.waiting_on.clone(),
+        source_url: input.source_url.clone(),
         created_at: now,
         updated_at: now,
     };
@@ -364,6 +367,7 @@ pub fn update_projection(
     conn: &Connection,
     item_id: i64,
     update: &ProjectionUpdate,
+    target_id: &str,
     now: DateTime<Utc>,
 ) -> Result<Projection> {
     let now_s = format_ts(now);
@@ -376,7 +380,8 @@ pub fn update_projection(
             last_attempt_at = ?5,
             last_error = ?6,
             lease_until = NULL,
-            updated_at = ?5
+            updated_at = ?5,
+            calendar_id = ?8
          WHERE item_id = ?7",
         params![
             update.projected_state.as_str(),
@@ -385,7 +390,8 @@ pub fn update_projection(
             update.projected_hash,
             now_s,
             update.last_error,
-            item_id
+            item_id,
+            target_id
         ],
     )?;
     get_projection(conn, item_id)?
@@ -428,6 +434,7 @@ mod tests {
             outcome: None,
             next_action: None,
             waiting_on: None,
+            source_url: None,
         }
     }
 
@@ -530,7 +537,7 @@ mod tests {
     #[test]
     fn schema_has_expected_version_and_integrity() {
         let (_dir, conn) = db();
-        assert_eq!(crate::db::schema_version(&conn).unwrap(), 1);
+        assert_eq!(crate::db::schema_version(&conn).unwrap(), 2);
         assert_eq!(crate::db::integrity_check(&conn).unwrap(), "ok");
     }
 }

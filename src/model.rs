@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use crate::error::{Error, Result};
 
 pub const DATE_FMT: &str = "%Y-%m-%d";
+pub const PROJECTION_TARGET_ID: &str = "reminders.ai_inbox";
 
 pub fn today_local() -> NaiveDate {
     chrono::Local::now().date_naive()
@@ -101,6 +102,34 @@ pub fn validate_opt_text(
             }
         }
     }
+}
+
+pub fn validate_opt_url(value: Option<String>) -> Result<Option<String>> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > 2048 {
+        return Err(Error::Validation(
+            "source_url must be at most 2048 characters".into(),
+        ));
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(Error::Validation(
+            "source_url must not contain whitespace or control characters".into(),
+        ));
+    }
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|err| Error::Validation(format!("source_url is not a valid URL: {err}")))?;
+    if parsed.scheme().is_empty() {
+        return Err(Error::Validation(
+            "source_url must include a URL scheme".into(),
+        ));
+    }
+    Ok(Some(trimmed.to_string()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
@@ -252,6 +281,7 @@ pub struct Item {
     pub outcome: Option<String>,
     pub next_action: Option<String>,
     pub waiting_on: Option<String>,
+    pub source_url: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -311,6 +341,7 @@ pub struct NewItemInput {
     pub outcome: Option<String>,
     pub next_action: Option<String>,
     pub waiting_on: Option<String>,
+    pub source_url: Option<String>,
 }
 
 impl NewItemInput {
@@ -325,18 +356,20 @@ impl NewItemInput {
             outcome: validate_opt_text("outcome", self.outcome, 2000)?,
             next_action: validate_opt_text("next_action", self.next_action, 2000)?,
             waiting_on: validate_opt_text("waiting_on", self.waiting_on, 200)?,
+            source_url: validate_opt_url(self.source_url)?,
         })
     }
 }
 
-/// Desired calendar presence derived from the current item and decision (ADR-0005).
-pub fn desired_state_for(item: &Item, decision: &Decision) -> DesiredState {
+/// Desired projection presence derived from the current item and decision (ADR-0008).
+pub fn desired_state_for(_item: &Item, decision: &Decision) -> DesiredState {
     match decision.decision {
-        DecisionKind::Created if item.due_date.is_some() => DesiredState::Present,
-        DecisionKind::Deferred | DecisionKind::Waiting if decision.recheck_after.is_some() => {
+        DecisionKind::Created | DecisionKind::Deferred | DecisionKind::Waiting => {
             DesiredState::Present
         }
-        _ => DesiredState::Absent,
+        DecisionKind::Promoted | DecisionKind::Dismissed | DecisionKind::Done => {
+            DesiredState::Absent
+        }
     }
 }
 
@@ -350,6 +383,88 @@ pub fn desired_action_date(item: &Item, decision: &Decision) -> Option<NaiveDate
         },
         DesiredState::Absent => None,
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReminderSpec {
+    pub name: String,
+    pub body: String,
+    pub due_date: Option<NaiveDate>,
+    pub url: Option<String>,
+}
+
+impl ReminderSpec {
+    pub fn content_hash(&self) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(self.name.as_bytes());
+        hasher.update([0]);
+        hasher.update(self.body.as_bytes());
+        hasher.update([0]);
+        hasher.update(
+            format_date_opt(self.due_date)
+                .unwrap_or_default()
+                .as_bytes(),
+        );
+        hasher.update([0]);
+        hasher.update(self.url.as_deref().unwrap_or("").as_bytes());
+        hex(&hasher.finalize())
+    }
+}
+
+/// Build the managed reminder for an open item (ADR-0008). The real past due
+/// date is kept; Reminders shows overdue naturally and uses an all-day due date.
+pub fn build_reminder_spec(item: &Item, decision: &Decision) -> Option<ReminderSpec> {
+    if desired_state_for(item, decision) != DesiredState::Present {
+        return None;
+    }
+    let action_date = desired_action_date(item, decision);
+    let name = match item.category.as_deref() {
+        Some(category) if !category.is_empty() => {
+            format!("[AI][{category}] {} – {}", item.title, item.source)
+        }
+        _ => format!("[AI] {} – {}", item.title, item.source),
+    };
+
+    let mut lines = vec![
+        format!("Quelle: {}", item.source),
+        format!("Quelle-ID: {}", item.source_key),
+        format!("Quelle-Datum: {}", format_date_de(item.source_date)),
+    ];
+    if let Some(date) = action_date {
+        lines.push(format!("Frist: {}", format_date_de(date)));
+    }
+    lines.push(format!("Aktion: {}", item.title));
+    if let Some(outcome) = &item.outcome {
+        lines.push(format!("Ergebnis: {outcome}"));
+    }
+    if let Some(next_action) = &item.next_action {
+        lines.push(format!("Nächster Schritt: {next_action}"));
+    }
+    if let Some(waiting_on) = &item.waiting_on {
+        lines.push(format!("Warten auf: {waiting_on}"));
+    }
+    lines.push(format!(
+        "Entscheidung: {} am {} – {}",
+        decision.decision,
+        format_date_de(decision.decided_at.date_naive()),
+        decision.reason
+    ));
+    lines.push(format!(
+        "Erstellt durch KI am {}{}",
+        format_date_de(item.created_at.date_naive()),
+        if decision.decision == DecisionKind::Created {
+            " – bitte prüfen"
+        } else {
+            ""
+        }
+    ));
+
+    Some(ReminderSpec {
+        name,
+        body: lines.join("\n"),
+        due_date: action_date,
+        url: item.source_url.clone(),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -515,6 +630,7 @@ mod tests {
             outcome: None,
             next_action: None,
             waiting_on: None,
+            source_url: Some("file:///tmp/statement.pdf".into()),
             created_at: ts("2026-12-13T10:00:00Z"),
             updated_at: ts("2026-12-13T10:00:00Z"),
         }
@@ -535,22 +651,61 @@ mod tests {
     }
 
     #[test]
-    fn desired_state_follows_adr_0005() {
+    fn desired_state_follows_adr_0008() {
         let mut item = sample_item();
         let decision = sample_decision(DecisionKind::Created, None);
         assert_eq!(desired_state_for(&item, &decision), DesiredState::Present);
 
         item.due_date = None;
-        assert_eq!(desired_state_for(&item, &decision), DesiredState::Absent);
+        assert_eq!(desired_state_for(&item, &decision), DesiredState::Present);
 
         let waiting = sample_decision(DecisionKind::Waiting, Some(date("2027-01-02")));
         assert_eq!(desired_state_for(&item, &waiting), DesiredState::Present);
 
         let someday = sample_decision(DecisionKind::Deferred, None);
-        assert_eq!(desired_state_for(&item, &someday), DesiredState::Absent);
+        assert_eq!(desired_state_for(&item, &someday), DesiredState::Present);
 
-        let promoted = sample_decision(DecisionKind::Promoted, None);
-        assert_eq!(desired_state_for(&item, &promoted), DesiredState::Absent);
+        for terminal in [
+            DecisionKind::Promoted,
+            DecisionKind::Dismissed,
+            DecisionKind::Done,
+        ] {
+            let decision = sample_decision(terminal, None);
+            assert_eq!(desired_state_for(&item, &decision), DesiredState::Absent);
+        }
+    }
+
+    #[test]
+    fn reminder_spec_has_contract_title_body_marker_due_date_and_url() {
+        let item = sample_item();
+        let decision = sample_decision(DecisionKind::Created, None);
+        let spec = build_reminder_spec(&item, &decision).unwrap();
+        assert_eq!(spec.name, "[AI][Finanzen] AGB zustimmen – Consorsbank");
+        assert_eq!(spec.due_date, Some(date("2026-12-16")));
+        assert_eq!(spec.url.as_deref(), Some("file:///tmp/statement.pdf"));
+        assert!(spec.body.contains("Quelle-ID: consorsbank:doc:638"));
+        assert!(spec.body.contains("bitte prüfen"));
+        assert!(spec.body.contains("Quelle-Datum: 15.10.2026"));
+        assert_eq!(
+            parse_marker(&spec.body).as_deref(),
+            Some("consorsbank:doc:638")
+        );
+    }
+
+    #[test]
+    fn reminder_spec_keeps_real_past_due_date_and_allows_undated_items() {
+        let item = sample_item();
+        let decision = sample_decision(DecisionKind::Created, None);
+        let spec = build_reminder_spec(&item, &decision).unwrap();
+        assert_eq!(spec.due_date, Some(date("2026-12-16")));
+        assert!(!spec.name.starts_with("[überfällig]"));
+
+        let mut undated = item;
+        undated.due_date = None;
+        let someday = sample_decision(DecisionKind::Deferred, None);
+        let spec = build_reminder_spec(&undated, &someday).unwrap();
+        assert_eq!(spec.due_date, None);
+        assert!(!spec.body.contains("Frist:"));
     }
 
     #[test]
@@ -611,5 +766,8 @@ mod tests {
         assert!(validate_source_key("two words").is_err());
         assert!(validate_text("title", "line\nbreak", 10).is_err());
         assert!(parse_date("16.12.2026").is_err());
+        assert!(validate_opt_url(Some("not a url".into())).is_err());
+        assert!(validate_opt_url(Some("/relative".into())).is_err());
+        assert!(validate_opt_url(Some("file:///tmp/x.pdf".into())).is_ok());
     }
 }

@@ -6,13 +6,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 
-pub const CALENDAR_ID: &str = "calendar.ai_inbox";
-
 #[derive(Debug, Clone)]
 pub struct Config {
     pub app_dir: PathBuf,
     pub config_path: PathBuf,
     pub db_path: PathBuf,
+    pub reminders_list_name: String,
     pub caldav_url: Option<String>,
     pub caldav_username: Option<String>,
     pub caldav_calendar_name: String,
@@ -22,6 +21,7 @@ pub struct Config {
 #[derive(Debug, Default, Deserialize)]
 struct FileConfig {
     db_path: Option<PathBuf>,
+    reminders_list_name: Option<String>,
     caldav_url: Option<String>,
     caldav_username: Option<String>,
     caldav_calendar_name: Option<String>,
@@ -64,6 +64,12 @@ impl Config {
         let caldav_password_path = env_path("AI_INBOX_CALDAV_PASSWORD_FILE")
             .unwrap_or_else(|| app_dir.join("caldav-password"));
 
+        let reminders_list_name = file
+            .reminders_list_name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "AI Inbox".to_string());
+
         let caldav_username = file
             .caldav_username
             .map(|s| s.trim().to_string())
@@ -87,6 +93,7 @@ impl Config {
             app_dir,
             config_path,
             db_path,
+            reminders_list_name,
             caldav_url,
             caldav_username,
             caldav_calendar_name,

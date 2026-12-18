@@ -1,13 +1,105 @@
+use std::fs;
+use std::path::PathBuf;
+
 use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
+
+const FAKE_HELPER: &str = r#"#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+
+state_path = Path(__file__).with_name("fake_reminders_state.json")
+if len(sys.argv) < 3:
+    print(json.dumps({"ok": False, "code": "usage", "error": "usage"}))
+    sys.exit(1)
+action = sys.argv[1]
+state = json.loads(state_path.read_text()) if state_path.exists() else {"next": 1, "reminders": []}
+if action == "list":
+    print(json.dumps({"ok": True, "reminders": state["reminders"]}))
+elif action == "create":
+    spec = json.loads(sys.stdin.read())
+    rid = f"reminder-{state['next']}"
+    created = float(state["next"])
+    state["next"] += 1
+    state["reminders"].append({
+        "id": rid,
+        "name": spec["name"],
+        "body": spec["body"],
+        "due_date": spec.get("due_date"),
+        "url": spec.get("url"),
+        "completed": False,
+        "created_at": created,
+    })
+    state_path.write_text(json.dumps(state))
+    print(json.dumps({"ok": True, "id": rid}))
+elif action == "update":
+    rid = sys.argv[3]
+    spec = json.loads(sys.stdin.read())
+    for reminder in state["reminders"]:
+        if reminder["id"] == rid:
+            reminder.update({
+                "name": spec["name"],
+                "body": spec["body"],
+                "due_date": spec.get("due_date"),
+                "url": spec.get("url"),
+            })
+    state_path.write_text(json.dumps(state))
+    print(json.dumps({"ok": True, "id": rid}))
+elif action == "delete":
+    rid = sys.argv[3]
+    state["reminders"] = [r for r in state["reminders"] if r["id"] != rid]
+    state_path.write_text(json.dumps(state))
+    print(json.dumps({"ok": True, "id": rid}))
+else:
+    print(json.dumps({"ok": False, "code": "usage", "error": "unknown action"}))
+    sys.exit(1)
+"#;
+
+fn fake_helper(dir: &TempDir) -> PathBuf {
+    let path = dir.path().join("fake_reminders_helper.py");
+    if !path.exists() {
+        fs::write(&path, FAKE_HELPER).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = fs::metadata(&path).unwrap().permissions();
+            permissions.set_mode(0o755);
+            fs::set_permissions(&path, permissions).unwrap();
+        }
+    }
+    path
+}
+
+fn fake_reminders(dir: &TempDir) -> PathBuf {
+    dir.path().join("fake_reminders_state.json")
+}
+
+fn read_fake_reminders(dir: &TempDir) -> Value {
+    let raw = fs::read_to_string(fake_reminders(dir)).unwrap();
+    serde_json::from_str(&raw).unwrap()
+}
 
 fn cmd(dir: &TempDir) -> Command {
     let mut command = Command::cargo_bin("ai-inbox").unwrap();
     command
         .env("HOME", dir.path())
         .env("AI_INBOX_CONFIG", dir.path().join("config.toml"))
-        .env("AI_INBOX_DB", dir.path().join("inbox.sqlite"));
+        .env("AI_INBOX_DB", dir.path().join("inbox.sqlite"))
+        .env("AI_INBOX_REMINDERS_HELPER", fake_helper(dir));
+    command
+}
+
+fn cmd_without_bridge(dir: &TempDir) -> Command {
+    let mut command = Command::cargo_bin("ai-inbox").unwrap();
+    command
+        .env("HOME", dir.path())
+        .env("AI_INBOX_CONFIG", dir.path().join("config.toml"))
+        .env("AI_INBOX_DB", dir.path().join("inbox.sqlite"))
+        .env(
+            "AI_INBOX_REMINDERS_HELPER",
+            dir.path().join("missing-helper"),
+        );
     command
 }
 
@@ -38,7 +130,7 @@ fn version_is_json() {
 }
 
 #[test]
-fn capture_check_list_decide_flow_without_calendar() {
+fn capture_check_list_decide_flow_with_fake_reminders() {
     let dir = TempDir::new().unwrap();
 
     let check = run_ok(cmd(&dir).args(["check", "--source-key", "consorsbank:doc:638"]));
@@ -80,15 +172,21 @@ fn capture_check_list_decide_flow_without_calendar() {
         "Finanzen",
         "--due-date",
         "2026-12-16",
+        "--source-url",
+        "file:///tmp/statement.pdf",
     ]));
     assert_eq!(added["created"], true);
     assert_eq!(added["action"], "created");
     assert_eq!(added["item"]["state"], "created");
-    assert_eq!(added["projection_status"], "pending");
-    assert!(added["calendar_error"]
-        .as_str()
-        .unwrap()
-        .contains("CalDAV username is not configured"));
+    assert_eq!(added["item"]["source_url"], "file:///tmp/statement.pdf");
+    assert_eq!(added["projection_status"], "present");
+    assert!(added["projection_error"].is_null());
+    let reminders = read_fake_reminders(&dir);
+    assert_eq!(reminders["reminders"][0]["due_date"], "2026-12-16");
+    assert_eq!(
+        reminders["reminders"][0]["url"],
+        "file:///tmp/statement.pdf"
+    );
 
     // Idempotent add: no duplicate, same item id.
     let again = run_ok(cmd(&dir).args([
@@ -120,7 +218,7 @@ fn capture_check_list_decide_flow_without_calendar() {
     assert_eq!(listed["items"][0]["projection"]["desired_state"], "present");
     assert_eq!(
         listed["items"][0]["projection"]["projected_state"],
-        "pending"
+        "present"
     );
 
     let history = run_ok(cmd(&dir).args(["list", "--history"]));
@@ -151,7 +249,7 @@ fn capture_check_list_decide_flow_without_calendar() {
     assert_eq!(decided["item"]["state"], "waiting");
     assert_eq!(decided["item"]["waiting_on"], "Consorsbank");
     assert_eq!(decided["desired_state"], "present");
-    assert_eq!(decided["projection_status"], "pending");
+    assert_eq!(decided["projection_status"], "present");
 
     let check = run_ok(cmd(&dir).args([
         "--today",
@@ -189,6 +287,7 @@ fn capture_check_list_decide_flow_without_calendar() {
     assert_eq!(resurfaced["resurfaced"], true);
     assert_eq!(resurfaced["item"]["state"], "created");
     assert_eq!(resurfaced["item"]["due_date"], "2027-01-05");
+    assert_eq!(resurfaced["projection_status"], "present");
 
     let decided = run_ok(cmd(&dir).args([
         "decide",
@@ -202,6 +301,7 @@ fn capture_check_list_decide_flow_without_calendar() {
         "human",
     ]));
     assert_eq!(decided["item"]["state"], "promoted");
+    assert_eq!(decided["projection_status"], "absent");
 
     let conflict = run_err(cmd(&dir).args([
         "decide",
@@ -216,7 +316,7 @@ fn capture_check_list_decide_flow_without_calendar() {
 }
 
 #[test]
-fn undated_item_is_stored_absent_without_calendar() {
+fn undated_item_projects_without_due_date() {
     let dir = TempDir::new().unwrap();
     let added = run_ok(cmd(&dir).args([
         "add",
@@ -230,9 +330,34 @@ fn undated_item_is_stored_absent_without_calendar() {
         "Rückmeldung abwarten",
     ]));
     assert_eq!(added["created"], true);
-    assert_eq!(added["projection_status"], "absent");
-    assert_eq!(added["item"]["projection"]["desired_state"], "absent");
-    assert!(added["calendar_error"].is_null());
+    assert_eq!(added["projection_status"], "present");
+    assert_eq!(added["item"]["projection"]["desired_state"], "present");
+    assert!(added["item"]["projection"]["projected_start"].is_null());
+    assert!(added["projection_error"].is_null());
+    let reminders = read_fake_reminders(&dir);
+    assert_eq!(reminders["reminders"][0]["due_date"], Value::Null);
+}
+
+#[test]
+fn missing_bridge_leaves_projection_pending() {
+    let dir = TempDir::new().unwrap();
+    let added = run_ok(cmd_without_bridge(&dir).args([
+        "add",
+        "--source-key",
+        "waiting:2",
+        "--source",
+        "Finanzamt",
+        "--source-date",
+        "2026-12-01",
+        "--title",
+        "Rückmeldung abwarten",
+    ]));
+    assert_eq!(added["created"], true);
+    assert_eq!(added["projection_status"], "pending");
+    assert!(added["projection_error"]
+        .as_str()
+        .unwrap()
+        .contains("cannot run Reminders helper"));
 }
 
 #[test]
@@ -322,11 +447,8 @@ fn review_exposes_queues_and_aging() {
     assert_eq!(review["counts"]["waiting_for"], 1);
     assert_eq!(review["counts"]["tickler_due"], 1);
     assert_eq!(review["counts"]["someday_maybe"], 1);
-    assert_eq!(review["calendar_checked"], false);
-    assert!(review["calendar_error"]
-        .as_str()
-        .unwrap()
-        .contains("CalDAV username is not configured"));
+    assert_eq!(review["reminders_checked"], true);
+    assert!(review["reminders_error"].is_null());
     assert!(review["aging"]["untriaged"]["0_7"].is_number());
     let waiting = &review["queues"]["waiting_for"][0];
     assert_eq!(waiting["undated"], true);
@@ -334,7 +456,7 @@ fn review_exposes_queues_and_aging() {
         .as_bool()
         .unwrap());
     let issues = review["projection_issues"].as_array().unwrap();
-    assert!(issues.iter().any(|issue| issue["source_key"] == "a"));
+    assert!(issues.is_empty());
 }
 
 #[test]
@@ -356,13 +478,14 @@ fn doctor_backup_verify_and_restore_roundtrip() {
 
     let doctor = run_ok(cmd(&dir).arg("doctor"));
     assert_eq!(doctor["ok"], true);
-    assert_eq!(doctor["schema_version"], 1);
+    assert_eq!(doctor["schema_version"], 2);
     assert_eq!(doctor["integrity_check"], "ok");
+    assert_eq!(doctor["reminders"]["list_found"], true);
 
     let backup_path = dir.path().join("backup.sqlite");
     let backup = run_ok(cmd(&dir).args(["backup", "--to", backup_path.to_str().unwrap()]));
     assert_eq!(backup["integrity_check"], "ok");
-    assert_eq!(backup["schema_version"], 1);
+    assert_eq!(backup["schema_version"], 2);
 
     let verified =
         run_ok(cmd(&dir).args(["verify-backup", "--file", backup_path.to_str().unwrap()]));
