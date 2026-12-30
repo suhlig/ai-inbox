@@ -87,6 +87,10 @@ ai-inbox list --undated
 ai-inbox list --source "Consorsbank" --history
 ```
 
+#### Answering "what is open" ad hoc
+
+`created` items with a future `due_date` are scheduled reminders, not work to start today. When the owner asks what is open, lead with what is actionable now: split into due and overdue (`due_date <= today`), upcoming (with due date and days remaining), waiting, and undated, and say plainly when nothing is due today. The same applies when the owner picks an item to work on: check its due date first, and if it is not due yet, state that and confirm whether they want to act early before starting.
+
 ### 4. Record confirmed decisions
 
 ```sh
