@@ -1,9 +1,9 @@
 # ADR-0008: Reminders bridge and projection surface
 
-- **Status:** Accepted (2026-12-18; owner decisions: EventKit/Swift bridge; retire the AI Inbox calendar after migrating open items; show undated waiting/someday items in the AI Inbox list; put a durable source link in the reminder URL field; keep the real past due date; all-day due date and let iOS/Reminders defaults handle notifications; custom URL handler deferred). Amended (2026-12-18): an item may carry multiple durable source links; the reminder URL field holds the first and all links appear in the body as `Quelle-Link:` lines.
+- **Status:** Accepted (2026-12-18; owner decisions: EventKit/Swift bridge; retire the AI Inbox calendar after migrating open items; show undated waiting/someday items in the AI Inbox list; put a durable source link in the reminder URL field; keep the real past due date; all-day due date and let iOS/Reminders defaults handle notifications; custom URL handler deferred). Amended (2026-12-18): an item may carry multiple durable source links; the reminder URL field holds the first and all links appear in the body as `Quelle-Link:` lines. Proposed change (2027-01-01, not in force): [ADR-0010](0010-remctl-as-the-reminders-bridge.md) would replace the EventKit helper with remctl and put only http(s) links in the URL field.
 - **Date:** 2026-12-18
 - **Deciders:** Steffen (owner)
-- **Related:** [ADR-0001](0001-purpose-scope-and-characteristics.md), [ADR-0003](0003-persistence-and-data-model.md), [ADR-0004](0004-integration-surface-and-discovery.md), [ADR-0005](0005-projection-and-outbox.md), [ADR-0007](0007-calendar-adapter-and-home-assistant-role.md)
+- **Related:** [ADR-0001](0001-purpose-scope-and-characteristics.md), [ADR-0003](0003-persistence-and-data-model.md), [ADR-0004](0004-integration-surface-and-discovery.md), [ADR-0005](0005-projection-and-outbox.md), [ADR-0007](0007-calendar-adapter-and-home-assistant-role.md), [ADR-0010](0010-remctl-as-the-reminders-bridge.md) (proposed)
 
 ## Context
 

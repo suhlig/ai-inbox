@@ -72,6 +72,8 @@ ADR-0008 is implemented (2026-12-18): the sync point uses a Swift EventKit helpe
 
 Setup and the first Reminders access prompt remain owner-gated by the [setup checklist](docs/operations.md#setup-checklist); until the Reminders list is reachable, items are stored with an explicit pending projection.
 
+ADR-0010 (proposed, deferred by the owner on 2027-01-01) would replace the embedded Swift EventKit bridge with `remctl` and put only http(s) links in the reminder URL field. Until it is accepted, the EventKit helper stays in force and nothing in the code changes.
+
 ## Documentation
 
 - [Architecture decision records](docs/adr/README.md)
